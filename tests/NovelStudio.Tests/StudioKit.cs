@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Base.Accounts;
 using Base.Core;
 using Base.Data;
 using Base.Service;
@@ -44,7 +45,7 @@ internal sealed partial class StandInAi : IChapterAi
     }
 }
 
-/// <summary>The app with a member who owns the chapters, an administrator, a worker key and helpers to run the jobs and to call services as a person.</summary>
+/// <summary>The app with a member who owns the chapters, an administrator, a connected program and helpers to run the jobs and to call services as a person.</summary>
 internal sealed class StudioKit : IAsyncDisposable
 {
     public const string Text = "Der Morgen war grau.\n„Komm“, sagte Mira, „jetzt.“\n‚Ob er wohl kommt?‘\n***\nKael rief: »Warte!«\n";
@@ -54,13 +55,21 @@ internal sealed class StudioKit : IAsyncDisposable
     public (Guid Id, string Token) Admin { get; private set; }
     public string Key { get; private set; } = "";
 
-    public static async Task<StudioKit> StartAsync(IChapterAi? ai = null)
+    public static async Task<StudioKit> StartAsync(IChapterAi? ai = null, SpeakerProgram? program = null)
     {
-        var app = await AppKit.StartAsync(background: false, services: ai is null ? null : s => s.TryAddSingleton(ai));
+        var app = await AppKit.StartAsync(background: false, services: s => { if (ai is not null) s.TryAddSingleton(ai); if (program is not null) s.TryAddSingleton(program); });
         var kit = new StudioKit { App = app, Owner = await app.AddPersonAsync("Test Owner", "member"), Admin = await app.AddPersonAsync("Test Admin", "admin") };
-        kit.Key = WorkerKeys.NewKey();
-        await kit.SqlAsync("insert into worker_keys (id, hash, created_by) values ($1, $2, $3)", Ids.New(), WorkerKeys.Hash(kit.Key), kit.Admin.Id);
+        kit.Key = (await kit.ConnectAsync(47800)).Key;
         return kit;
+    }
+
+    /// <summary>A connected program as base's connect leaves it: a row with the hash of a key and the rights it holds (the whole flow has a test of its own).</summary>
+    public async Task<(Guid Id, string Key)> ConnectAsync(int port, string scope = Speakers.Scope)
+    {
+        var (id, key, origin) = (Ids.New(), ConnectRules.NewKey(), "http://127.0.0.1:" + port);
+        await SqlAsync("insert into connected_apps (id, origin, name, return_uri, scopes, key_hash, granted_by, linked_at) values ($1, $2, 'Novel Studio (PC)', $3, $4, $5, $6, now())",
+            id, origin, origin + "/back", new[] { scope }, ConnectRules.Hash(key), Admin.Id);
+        return (id, key);
     }
 
     public T Service<T>() where T : notnull => App.App.Services.GetRequiredService<T>();

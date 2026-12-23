@@ -26,4 +26,4 @@
 
 - **The program on the PC connects through base's connect protocol, not with a key a person copies** (2026-12-23). The owner wants to download, open, click Connect, done. The protocol exists and is checked (one-time code, PKCE, loopback return); the old key page goes, nobody uses it. See [PROGRAM.md](PROGRAM.md).
 - **The program is carried by the app's own image, not fetched from GitHub** (2026-12-23). So the name of the file can say which app it belongs to, and app, program and worker are always the same version.
-- **.NET Windows Forms, self-contained** (2026-12-23). The same language and tools as the app, builds on Linux with the image, needs nothing installed on the PC. It costs about 60 MB in the image.
+- **The window of the program is Avalonia, for Windows only** (the owner, 2026-12-23). Chosen over Windows Forms and a web page in a window: made for desktop programs, and it can carry other desktop programs of the family later. It starts with Windows and works in the background, games and full screen go first, and it asks which drive the 15 GB go to (all three his choice).

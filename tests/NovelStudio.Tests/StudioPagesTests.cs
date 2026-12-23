@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Base.Service;
 using Base.Web;
@@ -177,6 +178,45 @@ public sealed partial class StudioPagesTests
         // the owner removes it, and with the last chapter nothing of it is left to open
         Assert.True((int)(await PostAsync(kit, c + "/delete", c + "/delete", kit.Owner.Token)).StatusCode is 302 or 303);
         Assert.Equal(HttpStatusCode.NotFound, (await GetAsync(kit, c, kit.Owner.Token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_speaking_program_is_offered_then_listed_with_what_it_says()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await using var kit = await StudioKit.StartAsync(program: new SpeakerProgram(file));
+            var who = kit.Admin.Token;
+            await kit.SqlAsync("delete from connected_apps");
+            var page = await HtmlAsync(kit, "/settings/worker", who);
+            Assert.Contains("href=\"/settings/worker/program\"", page);
+            Assert.DoesNotContain("/revoke", page);
+
+            var (id, key) = await kit.ConnectAsync(47802);
+            async Task<string> Says(object state)
+            {
+                Assert.Equal(HttpStatusCode.NoContent, (await kit.DoorAsync(HttpMethod.Post, "/state", JsonContent.Create(state), key)).StatusCode);
+                return await HtmlAsync(kit, "/settings/worker", who);
+            }
+            page = await Says(new { name = "<b>worker.ready</b>", version = "1", phase = "setup", step = "models", done = 42, total = 100 });
+            Assert.Contains("&lt;b&gt;worker.ready&lt;/b&gt;", page);
+            Assert.Contains("42", page);
+            Assert.Contains($"/settings/connected-apps/{id}/revoke", page);
+            Assert.Contains("NVIDIA", await Says(new { name = "PC", version = "1", phase = "problem", code = "no_card" }));
+            await kit.SqlAsync("update speaking_programs set seen_at = now() - interval '1 hour'");
+            Assert.DoesNotContain("NVIDIA", await HtmlAsync(kit, "/settings/worker", who));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task A_build_without_the_program_says_so_on_the_page()
+    {
+        await using var kit = await StudioKit.StartAsync(program: new SpeakerProgram(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))));
+        await kit.SqlAsync("delete from connected_apps");
+        var page = await HtmlAsync(kit, "/settings/worker", kit.Admin.Token);
+        Assert.DoesNotContain("/settings/worker/program", page);
     }
 
     [Fact]

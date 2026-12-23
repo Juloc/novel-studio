@@ -11,7 +11,7 @@ Paste a chapter of a novel, press one button, and listen to it as an audio play:
 - **Voices you choose.** Listen to the samples of each figure and pick one, or describe the voice in words.
 - **Works without AI too.** Then the narrator reads everything, and you give the sentences to figures yourself.
 
-The sound is made on a PC with a graphics card that runs the speaking program; the app tells you how to start it under Settings, "Speaking program". For the AI, connect one in the settings. Without the PC, a chapter waits; without the AI, it is read by the narrator.
+The sound is made on a PC with a graphics card that runs the speaking program; you download it under Settings, "Speaking program", open it and allow the connection in the browser. For the AI, connect one in the settings. Without the PC, a chapter waits; without the AI, it is read by the narrator.
 
 ## Install
 

@@ -115,6 +115,21 @@ class Fetch(unittest.TestCase):
         self.assertEqual(self.run_fetch()[-1]["done"], total)
         self.assertEqual(self.hub.ranges, [])
 
+    def test_a_file_held_for_a_moment_is_replaced_all_the_same(self):
+        real, refused = os.replace, []
+
+        def held(source, target):
+            if len(refused) < 3:
+                refused.append(target)
+                raise PermissionError(errno.EACCES, "held", source)
+            real(source, target)
+
+        with unittest.mock.patch.object(fetch.os, "replace", held), unittest.mock.patch.object(fetch.time, "sleep"):
+            self.run_fetch()
+        self.assertEqual(len(refused), 3)
+        for name, data in FILES.items():
+            self.assertEqual(self.read(name), data)
+
     def test_goes_on_after_a_break(self):
         self.hub.files = {"speech/model.safetensors": FILES["speech/model.safetensors"]}
         self.hub.cut = 1

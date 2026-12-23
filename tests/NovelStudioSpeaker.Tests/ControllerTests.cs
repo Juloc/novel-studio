@@ -200,6 +200,20 @@ public class ControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_paused_setup_is_told_without_speed_and_time()
+    {
+        var controller = Connected(s => s.Paused = true);
+        controller.Start();
+        await Wait.For(() => _app.Asked.Any(a => a.Path == "/api/worker/v1/state"));
+        var said = _app.Asked.First(a => a.Path == "/api/worker/v1/state").Body;
+        Assert.Contains("\"phase\":\"setup\"", said);
+        Assert.Contains("\"percent\":", said);
+        Assert.DoesNotContain("\"speed\"", said);
+        Assert.DoesNotContain("\"left\"", said);
+        await controller.StopAsync();
+    }
+
+    [Fact]
     public async Task Games_go_first_and_it_goes_on_a_minute_after()
     {
         var controller = Connected();

@@ -74,6 +74,33 @@ public class MoveTests : IDisposable
     }
 
     [Fact]
+    public async Task A_folder_that_is_held_for_a_moment_is_renamed_all_the_same()
+    {
+        if (!OperatingSystem.IsWindows()) return;       // only Windows refuses to rename a folder with an open file
+        var held = File.Open(Path.Combine(_from, "python", "deep", "f"), FileMode.Open, FileAccess.Read, FileShare.None);
+        var move = FolderMove.RunAsync(_settings, _file, _from, _to, true, true, (_, _) => { }, CancellationToken.None);
+        await Task.Delay(1200);
+        held.Dispose();
+        await move;
+        Assert.True(Whole(_to));
+        Assert.Equal(_to, _settings.Large);
+    }
+
+    [Fact]
+    public void An_old_folder_that_is_held_does_not_undo_the_move_and_goes_later()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Directory.Move(Path.Combine(_from, "models"), Path.Combine(_to, "models"));
+        (_settings.MoveFrom, _settings.MoveTo, _settings.MoveDone, _settings.Large) = (_from, _to, true, _to);
+        using (File.Open(Path.Combine(_from, "python", "deep", "f"), FileMode.Open, FileAccess.Read, FileShare.None))
+            FolderMove.Recover(_settings, _file);
+        Assert.NotNull(_settings.MoveFrom);
+        FolderMove.Recover(_settings, _file);
+        Assert.False(Directory.Exists(_from));
+        Assert.Null(_settings.MoveFrom);
+    }
+
+    [Fact]
     public void While_the_old_drive_is_missing_nothing_is_done()
     {
         (_settings.MoveFrom, _settings.MoveTo) = (Path.Combine(_temp.Path, "gone"), _to);

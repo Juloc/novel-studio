@@ -133,18 +133,25 @@ public sealed class Controller
     {
         Begin(async ct =>
         {
+            var reporter = new Reporter(_services.Clock);
             if (Settings.Large is not null && !DriveGone())
             {
                 try
                 {
                     var workerFolder = _services.WorkerFolder ?? WorkerFiles.Write(Folders, _version);
                     var setup = NewSetup(workerFolder);
-                    if (!setup.Done) Show(View.Of(_texts, ViewKind.Paused, _texts.SetupPausedSentence) with { Setup = _setup ?? setup.Snapshot() });
+                    if (!setup.Done)
+                    {
+                        var at = _setup ?? setup.Snapshot();
+                        Show(View.Of(_texts, ViewKind.Paused, _texts.SetupPausedSentence) with { Setup = at });
+                        // the app has the speed of the last report: without a new one its page would go on showing it
+                        reporter.Set(new Report("setup", at.Step, at.Done, at.Total, Setup: at with { Speed = null, Left = null }));
+                    }
                     else Show(Working(ViewKind.Paused));
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { _log.Write($"paused: {e.GetType().Name}"); }
             }
-            await UpdatesAsync(key, ct);
+            await Task.WhenAll(ReportAsync(key, Client(Settings.Address!), reporter, ct), UpdatesAsync(key, ct));
         }, View.Of(_texts, ViewKind.Paused));
     }
 

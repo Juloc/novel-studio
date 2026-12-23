@@ -61,7 +61,7 @@ class Card:
 
     def watch(self, now):
         """Called every second by the guard."""
-        if self.free() >= self.floor - GUARD:
+        if not self.loaded or self.free() >= self.floor - GUARD:  # nothing loaded: nothing to let go
             self._low_since = None
         elif self._low_since is None:
             self._low_since = now

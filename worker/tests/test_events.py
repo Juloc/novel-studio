@@ -94,6 +94,17 @@ class Loop(LoopCase):
         runner.one()
         self.assertEqual(out.lines, [{"state": "waiting"}])
 
+    def test_short_memory_without_work_is_ready(self):
+        self.fake.now = {"current": None, "next": []}
+        card = Card()
+        card.room = False
+        runner, out = self.run_with_events(card)
+        self.assertFalse(runner.one())
+        self.fake.now = {"current": None, "next": [{"novel": "A", "chapter": "1", "total": 3}]}
+        runner.one()
+        self.assertEqual(out.lines, [{"state": "ready"}, {"state": "waiting"}])
+        self.assertFalse([path for _, path in self.fake.calls if path.endswith("/take")])
+
     def test_after_a_401_nothing_is_asked_any_more(self):
         self.door = Door(self.fake.url, "wrong", self.stop)
         runner, _ = self.run_with_events()

@@ -43,7 +43,7 @@ Base's connect protocol (CONTRACT-03), nothing of our own. The app is the grante
 | | |
 |---|---|
 | `POST /state` | `{name, version, phase, step?, done?, total?, code?}` → 204. `phase`: `setup`, `ready`, `working`, `waiting`, `problem`. `step` (with `setup`): `python`, `libraries`, `models`; `done` and `total` in bytes. `code` (with `problem`): `no_card`, `disk_full`, `download_failed`, `install_failed`, `worker_stopped`. At a change, during the setup at most every 5 seconds, else once a minute. With `setup` also `parts`: `{libraries, install, models}`, each `{done, total}` (bytes; for `install` the number of libraries), `percent` (0 to 100, the whole setup), `speed` (bytes per second, absent when nothing is loaded) and `left` (seconds, absent while it is not known). `step`, `done` and `total` stay for an app or a program of an older version. |
-| `GET /now` | what is spoken for the window: `{current: {novel, chapter, done, total} or null, next: [{novel, chapter, total}]}` (`done` and `total` count sentences, `next` at most 3). The program asks every 10 seconds, only while its window is open and it works, and never writes a title to a log. |
+| `GET /now` | what is spoken for the window: `{current: {novel, chapter, done, total} or null, next: [{novel, chapter, total}]}` (`done` and `total` count sentences, `next` at most 3). The program asks every 10 seconds, only while its window is open and it works, and never writes a title to a log. The worker asks it too while main memory is short: with nothing to do it is `ready`, not `waiting`. |
 | `GET /program` | `{version, sha256, size}` of the program this app carries; 404 `no_program` when the build has none |
 | `GET /program/file` | the program itself |
 

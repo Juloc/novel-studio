@@ -137,11 +137,18 @@ class MainMemory(unittest.TestCase):
 
     def test_a_short_dip_does_nothing(self):
         card = FakeCard(memory=0.8)
+        card.loaded = {LISTEN: object()}
         card.watch(1.0)
         card.memory_gb = 3.0
         card.watch(2.0)
         card.memory_gb = 0.8
         card.watch(5.0)
+        self.assertFalse(card.squeezed)
+
+    def test_with_nothing_loaded_the_guard_is_silent(self):
+        card = FakeCard(memory=0.3)
+        card.watch(1.0)
+        card.watch(9.0)
         self.assertFalse(card.squeezed)
 
 

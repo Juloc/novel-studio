@@ -86,7 +86,8 @@ class Runner:
             if not self._short:
                 log(f"only {self.card.free():.1f} GB main memory free, taking no task for now")
             self._short = True
-            self.events.set("waiting")
+            # with nothing to do nobody waits for memory
+            self.events.set("waiting" if self.door.work_waits() else "ready")
             return False
         self._short = False
         try:

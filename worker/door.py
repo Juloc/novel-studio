@@ -91,6 +91,14 @@ class Door:
         status, body = self._json("POST", "/tasks/take", {"kinds": kinds, "worker": name}, retry=False)
         return None if status == 204 else json.loads(body)
 
+    def work_waits(self):
+        """Whether the app has work now. An app that cannot say so (an older one, or no answer) counts as yes."""
+        try:
+            now = json.loads(self._call("GET", "/now", retry=False)[1])
+            return bool(now["current"] or now["next"])
+        except (Offline, Rejected, ValueError, KeyError, TypeError):
+            return True
+
     def state(self, name, version, phase):
         """What the worker does right now (only with --events)."""
         self._json("POST", "/state", {"name": name, "version": version, "phase": phase}, retry=False)

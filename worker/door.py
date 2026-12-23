@@ -87,6 +87,10 @@ class Door:
         status, body = self._json("POST", "/tasks/take", {"kinds": kinds, "worker": name}, retry=False)
         return None if status == 204 else json.loads(body)
 
+    def state(self, name, version, phase):
+        """What the worker does right now (only with --events)."""
+        self._json("POST", "/state", {"name": name, "version": version, "phase": phase}, retry=False)
+
     def _for_task(self, call):
         try:
             return call()

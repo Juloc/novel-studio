@@ -15,6 +15,7 @@ class FakeDoor:
         self.sounds = {}  # hash -> bytes
         self.files = {}  # task id -> {name: (content type, bytes)}
         self.done = {}
+        self.states = []
         self.failed = {}
         self.calls = []  # (method, path)
         self.gone = set()  # task ids answered with 410
@@ -60,6 +61,9 @@ class FakeDoor:
                     if parts[1] not in door.sounds:
                         return self.answer(404, {"error": "not_found", "message": "no"})
                     return self.answer(200, door.sounds[parts[1]], "audio/flac")
+                if self.command == "POST" and parts == ["state"]:
+                    door.states.append(json.loads(body))
+                    return self.answer(204)
                 task_id = parts[1]
                 if task_id in door.gone:
                     return self.answer(410, {"error": "gone", "message": "no"})

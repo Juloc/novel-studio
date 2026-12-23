@@ -43,6 +43,7 @@ class Card:
         self._low_since = None
         self._imported = False
         self._limited = False
+        self.resumed = lambda: None  # told when a wait for main memory is over
 
     def fits(self, name):
         """Whether loading it leaves the floor free."""
@@ -107,6 +108,8 @@ class Card:
                 self.log(f"waiting for main memory, {self.free():.1f} GB free")
             waits += 1
             self.wait(10)
+        if waits:
+            self.resumed()
         return True
 
     def use(self, name, run):

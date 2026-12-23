@@ -1,0 +1,105 @@
+"""--events: the lines for the speaking program and what the app is told."""
+import json
+import threading
+import time
+import unittest
+
+import helpers  # noqa: F401
+from door import Door, Offline
+from events import Events
+from fake_door import FakeDoor
+from models import Card as RealCard
+from test_loop import Card, LoopCase
+import main
+
+
+class Recorder:
+    def __init__(self):
+        self.lines = []
+
+    def __call__(self, line, flush):
+        self.lines.append(json.loads(line))
+
+
+class StateDoor:
+    def __init__(self, fail=False):
+        self.told, self.fail, self.got = [], fail, threading.Event()
+
+    def state(self, name, version, phase):
+        self.told.append((name, version, phase))
+        self.got.set()
+        if self.fail:
+            raise Offline("no")
+
+
+def until(test):
+    end = time.monotonic() + 5
+    while not test() and time.monotonic() < end:
+        time.sleep(0.01)
+    return test()
+
+
+class Lines(unittest.TestCase):
+    def test_one_line_per_change_and_the_app_is_told(self):
+        door, out = StateDoor(), Recorder()
+        events = Events(door, "pc", "1.0", out=out)
+        self.addCleanup(events.close)
+        events.set("ready")
+        events.set("ready")
+        self.assertTrue(until(lambda: len(door.told) == 1))
+        events.set("working", "clip")
+        self.assertTrue(until(lambda: len(door.told) == 2))
+        events.set("offline")
+        events.close()
+        self.assertEqual(out.lines, [{"state": "ready"}, {"state": "working", "kind": "clip"}, {"state": "offline"}])
+        self.assertEqual(door.told, [("pc", "1.0", "ready"), ("pc", "1.0", "working")])
+
+    def test_told_again_after_a_while_and_a_failure_does_no_harm(self):
+        door = StateDoor(fail=True)
+        events = Events(door, "pc", "1.0", again=0.02, out=Recorder())
+        self.addCleanup(events.close)
+        events.set("ready")
+        self.assertTrue(until(lambda: len(door.told) >= 3))
+
+    def test_waiting_for_memory_and_going_on(self):
+        out = Recorder()
+        free = iter([0.1, 0.1, 100.0, 100.0])
+        card = RealCard(lambda m: None, lambda s: events.set("waiting", "clip"), free=lambda: next(free))
+        events = Events(StateDoor(), "pc", "1", out=out)
+        self.addCleanup(events.close)
+        card.resumed = lambda: events.set("working", "clip")
+        self.assertTrue(card._room("openai/whisper-large-v3-turbo"))
+        self.assertEqual([line["state"] for line in out.lines], ["waiting", "working"])
+
+
+class Loop(LoopCase):
+    def run_with_events(self, runner_card=None):
+        out = Recorder()
+        events = Events(self.door, "worker", "1.0", out=out)
+        self.addCleanup(events.close)
+        runner = main.Runner(self.door, runner_card or Card(), None, None, self.cache.name, self.stop, events=events)
+        return runner, out
+
+    def test_ready_and_the_state_reaches_the_door(self):
+        runner, out = self.run_with_events()
+        self.assertFalse(runner.one())
+        self.assertEqual(out.lines, [{"state": "ready"}])
+        self.assertTrue(until(lambda: self.fake.states))
+        self.assertEqual(self.fake.states[0], {"name": "worker", "version": "1.0", "phase": "ready"})
+
+    def test_short_memory_is_waiting(self):
+        card = Card()
+        card.room = False
+        runner, out = self.run_with_events(card)
+        runner.one()
+        self.assertEqual(out.lines, [{"state": "waiting"}])
+
+    def test_a_refused_key_still_raises(self):
+        self.door = Door(self.fake.url, "wrong", self.stop)
+        runner, _ = self.run_with_events()
+        with self.assertRaises(Exception):
+            runner.one()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -79,9 +79,11 @@ public sealed class FolderRules(Func<string, (bool Fixed, long Free, long Size)?
         FolderPlan Refused(string path, FolderRefusal why, long free = 0, long size = 0) => new(path, free, size, why, false);
         try
         {
+            // a network path, told before anything reads it as a path of this system
+            if (chosen.StartsWith(@"\\", StringComparison.Ordinal)) return Refused(chosen, FolderRefusal.NotFixed);
             var full = Trim(chosen);
             var root = Path.GetPathRoot(full);
-            if (full.StartsWith(@"\\", StringComparison.Ordinal) || string.IsNullOrEmpty(root)) return Refused(full, FolderRefusal.NotFixed);
+            if (string.IsNullOrEmpty(root)) return Refused(full, FolderRefusal.NotFixed);
             // a link is judged by where it leads
             var real = !Same(full, root) && Directory.Exists(full) && new DirectoryInfo(full).ResolveLinkTarget(true) is { } target ? Trim(target.FullName) : full;
             if (forbidden.Any(f => Under(real, f))) return Refused(full, FolderRefusal.SystemFolder);

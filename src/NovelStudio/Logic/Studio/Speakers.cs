@@ -20,6 +20,12 @@ public static class Speakers
 
     public const int MostName = 100, MostVersion = 40;
 
+    /// <summary>The parts of the setup, in the order the numbers are stored in.</summary>
+    public static readonly string[] Parts = ["libraries", "install", "models"];
+
+    /// <summary>Limits that only stop nonsense: 10 TB, 100 GB per second, 31 days.</summary>
+    public const long MostAmount = 10_000_000_000_000, MostSpeed = 100_000_000_000, MostLeft = 31 * 24 * 3600;
+
     /// <summary>Remembers that the program asked, at most once a minute.</summary>
     public static Task SeenAsync(NpgsqlDataSource db, Guid app, DateTimeOffset now, CancellationToken ct) =>
         db.ExecAsync("insert into speaking_programs (app_id, seen_at) values ($1, $2) on conflict (app_id) do update set seen_at = excluded.seen_at where speaking_programs.seen_at < $3", ct, app, now, now.AddMinutes(-1));

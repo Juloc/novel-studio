@@ -35,7 +35,7 @@ public static class WorkerDoor
         app.MapPost(Prefix + "/tasks/take", async (HttpContext ctx, TakeTask service) =>
         {
             if (await BodyAsync<TakeRequest>(ctx) is not { } input) return;
-            var taken = await RunAsync(ctx, service, input);
+            var taken = await RunAsync(ctx, service, input with { App = ConnectedApps.Current(ctx)!.Id });
             if (!taken.Ok) await RefuseAsync(ctx, taken.Error!);
             else if (taken.Value is null) ctx.Response.StatusCode = StatusCodes.Status204NoContent;
             else await ctx.Response.WriteAsJsonAsync(taken.Value, Json, ctx.RequestAborted);
@@ -67,6 +67,12 @@ public static class WorkerDoor
         {
             if (await BodyAsync<SpeakerReport>(ctx) is not { } input) return;
             await NoContentAsync(ctx, await RunAsync(ctx, service, input with { App = ConnectedApps.Current(ctx)!.Id }));
+        });
+        app.MapGet(Prefix + "/now", async (HttpContext ctx, ReadNow service) =>
+        {
+            var found = await RunAsync(ctx, service, ConnectedApps.Current(ctx)!.Id);
+            if (!found.Ok) await RefuseAsync(ctx, found.Error!);
+            else await ctx.Response.WriteAsJsonAsync(found.Value, Json, ctx.RequestAborted);
         });
         app.MapGet(Prefix + "/program", async (HttpContext ctx, SpeakerProgram program, AppInfo info) =>
         {

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Base.Core;
 using Base.Data;
 using Base.Service;
+using Base.Web;
 using Npgsql;
 
 namespace NovelStudio.Studio;
@@ -31,13 +32,14 @@ internal static class WorkerRules
     }
 }
 
-public sealed record TakeRequest(string[]? Kinds, string? Worker);
+/// <param name="App">The connected program the door let in, never taken from the body.</param>
+public sealed record TakeRequest(string[]? Kinds, string? Worker, Guid App = default);
 
 /// <param name="Id">The lease: the calls about the task name it.</param>
 public sealed record TakenTask(Guid Id, string Kind, int Lease, JsonElement Input);
 
 /// <summary>Gives out the next task: all clips, then speaking, then mixing, the oldest chapter first. A task whose lease ran out is given out again. Null: nothing to do.</summary>
-public sealed class TakeTask(NpgsqlDataSource db, TimeProvider clock, ChapterNews news) : Service<TakeRequest, TakenTask?>
+public sealed class TakeTask(NpgsqlDataSource db, TimeProvider clock, ChapterNews news, LiveHub live) : Service<TakeRequest, TakenTask?>
 {
     public override ServiceInfo Info => ServiceInfo.Door(Op.Execute);
 
@@ -53,16 +55,18 @@ public sealed class TakeTask(NpgsqlDataSource db, TimeProvider clock, ChapterNew
         foreach (var story in lost.Distinct()) await Planner.AdvanceAsync(tx, story, c.Ct);
         var lease = Ids.New();
         var taken = await tx.QueryAsync("""
-            update worker_tasks set state = 'leased', lease = $1, lease_until = $2, worker = $3, takes = takes + 1
+            update worker_tasks set state = 'leased', lease = $1, lease_until = $2, worker = $3, takes = takes + 1, app_id = $6
             where id = (
               select t.id from worker_tasks t join chapters c on c.id = t.chapter_id
               where t.kind = any($4) and (t.state = 'waiting' or (t.state = 'leased' and t.lease_until <= $5))
               order by case t.kind when 'clip' then 0 when 'speak' then 1 else 2 end, c.created_at, c.id, t.created_at, t.id limit 1 for update of t skip locked)
             returning kind, input::text
-            """, static r => (Kind: r.GetString(0), Input: r.GetString(1)), c.Ct, lease, now.AddSeconds(WorkerRules.LeaseSeconds), c.In.Worker ?? "", c.In.Kinds!, now);
+            """, static r => (Kind: r.GetString(0), Input: r.GetString(1)), c.Ct, lease, now.AddSeconds(WorkerRules.LeaseSeconds), c.In.Worker ?? "", c.In.Kinds!, now, c.In.App);
         await tx.CommitAsync(c.Ct);
         foreach (var story in lost.Distinct()) await news.TellAsync(story, c.Ct);
         if (taken.Count == 0) return (TakenTask?)null;
+        // the page of the speaking program shows which chapter it is and how far
+        live.PublishRegion(Speakers.Topic, Speakers.Region);
         using var input = JsonDocument.Parse(taken[0].Input);
         return new TakenTask(lease, taken[0].Kind, WorkerRules.LeaseSeconds, input.RootElement.Clone());
     }

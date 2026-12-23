@@ -13,6 +13,10 @@ key by hand. This page is the contract between the app (`src/`) and the program 
 
 No key, no command, no address to type.
 
+*Settings → Speaking program* shows each connected PC as it is now, without reloading: in the setup the percent, speed, time left and the three steps with their amounts; ready, the way to put in a chapter; while it speaks,
+the chapter and how many sentences are spoken (another person's chapter is not named); a problem in words. *Disconnect PC* is base's revoke. Then the download is a quiet line below.
+The program's 303 reaches this page from `http://127.0.0.1`, another site to the browser, which holds back the strict session cookie: the page is bounced once by base (`BounceCrossSite`), so a signed-in person sees it and no sign-in form.
+
 ## Connect
 
 Base's connect protocol (CONTRACT-03), nothing of our own. The app is the granter, the program is the asking app.
@@ -42,8 +46,8 @@ Base's connect protocol (CONTRACT-03), nothing of our own. The app is the grante
 
 | | |
 |---|---|
-| `POST /state` | `{name, version, phase, step?, done?, total?, code?}` → 204. `phase`: `setup`, `ready`, `working`, `waiting`, `problem`. `step` (with `setup`): `python`, `libraries`, `models`; `done` and `total` in bytes. `code` (with `problem`): `no_card`, `disk_full`, `download_failed`, `install_failed`, `worker_stopped`. At a change, during the setup at most every 5 seconds, else once a minute. With `setup` also `parts`: `{libraries, install, models}`, each `{done, total}` (bytes; for `install` the number of libraries), `percent` (0 to 100, the whole setup), `speed` (bytes per second, absent when nothing is loaded) and `left` (seconds, absent while it is not known). `step`, `done` and `total` stay for an app or a program of an older version. |
-| `GET /now` | what is spoken for the window: `{current: {novel, chapter, done, total} or null, next: [{novel, chapter, total}]}` (`done` and `total` count sentences, `next` at most 3). The program asks every 10 seconds, only while its window is open and it works, and never writes a title to a log. The worker asks it too while main memory is short: with nothing to do it is `ready`, not `waiting`. |
+| `POST /state` | `{name, version, phase, step?, done?, total?, code?}` → 204. `phase`: `setup`, `ready`, `working`, `waiting`, `problem`. `step` (with `setup`): `python`, `libraries`, `models`; `done` and `total` in bytes. `code` (with `problem`): `no_card`, `disk_full`, `download_failed`, `install_failed`, `worker_stopped`. At a change, during the setup at most every 5 seconds, else once a minute. With `setup` also `parts`: `{libraries, install, models}`, each `{done, total}` (bytes; for `install` the number of libraries), `percent` (0 to 100, the whole setup), `speed` (bytes per second, absent when nothing is loaded) and `left` (seconds, absent while it is not known). `step`, `done` and `total` stay for an app or a program of an older version. The app refuses the whole report when `parts` lacks a part or names another one, when done is more than total, or when a number is negative or beyond nonsense limits (10 TB, 100 GB/s, 31 days); it keeps these numbers only during `setup`. |
+| `GET /now` | what is spoken for the window: `{current: {novel, chapter, done, total} or null, next: [{novel, chapter, total}]}` (`done` and `total` count sentences, `next` at most 3). The program asks every 10 seconds, only while its window is open and it works, and never writes a title to a log. The worker asks it too while main memory is short: with nothing to do it is `ready`, not `waiting`. `current` is the chapter of a task this program holds (the app remembers which program took it), `next` are chapters whose tasks wait for any program, in the order they are given out. |
 | `GET /program` | `{version, sha256, size}` of the program this app carries; 404 `no_program` when the build has none |
 | `GET /program/file` | the program itself |
 

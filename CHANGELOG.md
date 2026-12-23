@@ -2,6 +2,14 @@
 
 Versions follow SemVer. The version stands in `Directory.Build.props`.
 
+## 0.1.0-dev.4 (2026-12-23)
+
+- The window of the speaking program has the look of the app and shows the three steps of the setup from the start, with percent, speed and time left; while it speaks, the chapter, the sentence and what comes next.
+- Any folder can be chosen for the voices, and they can be moved to another one later.
+- Setting up is faster: up to four connections at once, and the voices load while the program parts are being installed.
+- After *Allow* the browser goes back to the page "Speaking program", which shows the same progress as the window, live.
+- With nothing to do the program says "ready", also while main memory is short.
+
 ## 0.1.0-dev.3 (2026-12-23)
 
 - The speaking program for Windows (`program/`, built into the image): one file, one click to connect, then it sets up Python, the libraries and the voices by itself on the drive the person chooses, lives beside the clock and updates itself from the app. While a game or film fills the screen it pauses and lets go of the graphics card. No admin rights; it can be removed under *Installed apps*.

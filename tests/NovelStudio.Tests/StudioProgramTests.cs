@@ -39,6 +39,79 @@ public sealed class StudioProgramTests
         Assert.Equal(0L, await kit.SqlAsync<long>("select count(*) from speaking_programs"));
     }
 
+    private static object Amount(long done, long total) => new { done, total };
+
+    [Fact]
+    public async Task The_numbers_of_the_setup_are_checked_and_kept_only_during_it()
+    {
+        await using var kit = await StudioKit.StartAsync();
+        var parts = new { libraries = Amount(3, 30), install = Amount(0, 47), models = Amount(10, 100) };
+        async Task<HttpStatusCode> Post(object body) => (await kit.DoorAsync(HttpMethod.Post, "/state", JsonContent.Create(body))).StatusCode;
+        object Setup(object? parts = null, object? percent = null, object? speed = null, object? left = null) => new { name = "PC", version = "1", phase = "setup", parts, percent, speed, left };
+        async Task<SpeakingProgram> Read() => Assert.Single((await kit.AsAsync(kit.Admin.Token, kit.Service<ReadSpeakers>(), default)).Value);
+
+        foreach (var bad in new[]
+        {
+            Setup(parts: new { libraries = Amount(1, 2), install = Amount(1, 2) }),                              // one is missing
+            Setup(parts: new { libraries = Amount(1, 2), install = Amount(1, 2), coffee = Amount(1, 2) }),       // one is unknown
+            Setup(parts: new { libraries = Amount(1, 2), install = Amount(1, 2), models = Amount(1, 2), coffee = Amount(1, 2) }),
+            Setup(parts: new { libraries = Amount(3, 2), install = Amount(1, 2), models = Amount(1, 2) }),       // more done than there is
+            Setup(parts: new { libraries = Amount(-1, 2), install = Amount(1, 2), models = Amount(1, 2) }),
+            Setup(parts: new { libraries = Amount(1, 20_000_000_000_000), install = Amount(1, 2), models = Amount(1, 2) }),
+            Setup(parts: new { libraries = new { done = 1 }, install = Amount(1, 2), models = Amount(1, 2) }),
+            Setup(percent: 101), Setup(percent: -1), Setup(speed: -1), Setup(speed: 1e12), Setup(left: -1), Setup(left: 1e9),
+        })
+            Assert.Equal(HttpStatusCode.BadRequest, await Post(bad));
+
+        Assert.Equal(HttpStatusCode.NoContent, await Post(Setup(parts, percent: 42.7, speed: 64_000_000.5, left: 480.2)));
+        var program = await Read();
+        Assert.Equal([3L, 30, 0, 47, 10, 100], program.Parts!);
+        Assert.Equal((42, 64_000_000L, 481L), (program.Percent!.Value, program.Speed!.Value, program.Left!.Value));
+
+        // a report of an older program, without them: they are gone, not the old ones
+        Assert.Equal(HttpStatusCode.NoContent, await Post(State("setup", step: "models", done: 1, total: 2)));
+        program = await Read();
+        Assert.Equal(("models", (long[]?)null, (int?)null, (long?)null, (long?)null), (program.Step, program.Parts, program.Percent, program.Speed, program.Left));
+
+        // outside the setup they are not kept
+        Assert.Equal(HttpStatusCode.NoContent, await Post(new { name = "PC", version = "1", phase = "working", parts, percent = 42, speed = 1, left = 1 }));
+        program = await Read();
+        Assert.Equal(((long[]?)null, (int?)null, (long?)null, (long?)null), (program.Parts, program.Percent, program.Speed, program.Left));
+    }
+
+    [Fact]
+    public async Task Now_shows_what_this_program_speaks_and_at_most_three_next()
+    {
+        await using var kit = await StudioKit.StartAsync(ai: new StandInAi());
+        async Task<JsonElement> Now(string? key = null) => await (await kit.DoorAsync(HttpMethod.Get, "/now", key: key)).Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await kit.DoorAsync(HttpMethod.Get, "/now", key: "")).StatusCode);
+        var other = await kit.ConnectAsync(47801, scope: "something");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await kit.DoorAsync(HttpMethod.Get, "/now", key: other.Key)).StatusCode);
+        var empty = await Now();
+        Assert.Equal((JsonValueKind.Null, 0), (empty.GetProperty("current").ValueKind, empty.GetProperty("next").GetArrayLength()));
+
+        for (var i = 1; i <= 5; i++) await kit.CreateAsync($"Der {i}. Morgen war grau.\n„Komm“, sagte Mira.\n");
+        await kit.RunJobsAsync();
+        var waiting = await Now();
+        Assert.Equal((JsonValueKind.Null, 3), (waiting.GetProperty("current").ValueKind, waiting.GetProperty("next").GetArrayLength()));
+
+        var taken = await (await kit.TakeAsync()).Content.ReadFromJsonAsync<JsonElement>();
+        var now = await Now();
+        var current = now.GetProperty("current");
+        Assert.Equal(("Die Brücke", "Kapitel 1", 0), (current.GetProperty("novel").GetString(), current.GetProperty("chapter").GetString(), current.GetProperty("done").GetInt32()));
+        Assert.True(current.GetProperty("total").GetInt32() > 0);
+        Assert.Equal(["novel", "chapter", "done", "total"], current.EnumerateObject().Select(p => p.Name));
+        Assert.All(now.GetProperty("next").EnumerateArray(), n => Assert.Equal(["novel", "chapter", "total"], n.EnumerateObject().Select(p => p.Name)));
+
+        // the task another program holds is that program's
+        var second = await kit.ConnectAsync(47802);
+        Assert.Equal(JsonValueKind.Null, (await Now(second.Key)).GetProperty("current").ValueKind);
+        // a lease that ran out is nobody's
+        await kit.SqlAsync("update worker_tasks set lease_until = now() - interval '1 minute' where lease = $1", taken.GetProperty("id").GetGuid());
+        Assert.Equal(JsonValueKind.Null, (await Now()).GetProperty("current").ValueKind);
+    }
+
     [Fact]
     public async Task A_build_without_the_program_says_so()
     {

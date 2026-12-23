@@ -10,7 +10,12 @@ The contract with the app is in [PIPELINE.md](PIPELINE.md), "The worker".
 | `speak` | sentences in the voice of a clip, checked word by word, up to 2 more tries | Qwen3-TTS Base, Whisper |
 | `mix` | every sound equally loud, the pauses between, one M4B (AAC-LC, genre `Hörspiel`) | none |
 
-## Set up
+## The normal way: the program
+
+On a Windows PC the speaking program sets the worker up and runs it: one file, one click to connect
+([PROGRAM.md](PROGRAM.md)). Nothing below is needed for that.
+
+## Set up by hand (for developers)
 
 Needs: Python 3.12, an NVIDIA card with about 9 GB free for the models (less works, slower), 6 GB of free main memory for the first model (4 GB later), about 11 GB of disk
 for the models.
@@ -30,12 +35,13 @@ A warning that SoX cannot be found is harmless; the worker does not use it.
 
 ## Start
 
-Make a key in the app's settings (administrators), then set the two variables and start:
+The app hands out no key to copy any more: a key comes only from connecting (the program does that). For work on the
+worker, set the two variables with a key of a test app and start:
 
 | Variable | |
 |---|---|
 | `NOVEL_STUDIO_URL` | the address of the app, for example `https://studio.example.com` |
-| `NOVEL_STUDIO_KEY` | the key; it is shown once, never put it into a file of the repository |
+| `NOVEL_STUDIO_KEY` | the key; never put it into a file of the repository or a command line |
 
 ```
 python worker/main.py
@@ -52,6 +58,7 @@ ends.
 | `--poll` | 5 | seconds between two asks when there is nothing to do |
 | `--idle-minutes` | 5 | a model is let go after this time without work |
 | `--min-free-gb` | 1.5 | main memory in GB that stays free for everything else (see below) |
+| `--events` | off | one JSON line per change on standard output, and the state is told to the app (the program uses it) |
 
 ## How it behaves on a shared PC
 

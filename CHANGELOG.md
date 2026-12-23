@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The speaking program for Windows (`program/`, built into the image): one file, one click to connect, then it sets up Python, the libraries and the voices by itself on the drive the person chooses, lives beside the clock and updates itself from the app. While a game or film fills the screen it pauses and lets go of the graphics card. No admin rights; it can be removed under *Installed apps*.
 - The program on the PC connects with one click through base's connect protocol (right `speak`). The key a person copied is gone, with its table; an old key no longer works.
 - The app tells the connected programs which version of the speaking program it carries and sends it; an administrator downloads it at `/settings/worker/program`, the name of the file carries the address of the app.
 - The page "Speaking program" offers the download with three steps, and shows each connected program with what it does now and a way to take its access back.

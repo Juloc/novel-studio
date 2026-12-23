@@ -25,6 +25,8 @@ public interface IMachine
     long FreeBytes(string folder);
     /// <summary>The Visual C++ runtime the model libraries need.</summary>
     bool HasRuntime();
+    /// <summary>The fixed drives that can be used.</summary>
+    IReadOnlyList<Drive> Drives();
 }
 
 /// <summary>Check, Python, libraries, models: each step knows whether it is done and goes on where it was.</summary>
@@ -34,7 +36,7 @@ public sealed class Setup(Folders folders, string workerFolder, IMachine machine
 
     private string Exe => Path.Combine(folders.Python, "python.exe");
     private string Wheels => Path.Combine(folders.Cache, "wheels");
-    private string Marker(string name) => Path.Combine(folders.Data, "python", name);
+    private string Marker(string name) => Path.Combine(folders.Python, name);
 
     private static string Fingerprint(string file) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
 
@@ -78,9 +80,10 @@ public sealed class Setup(Folders folders, string workerFolder, IMachine machine
     {
         if (Done) return;
         if (await machine.CardMemoryAsync(ct) < NeededCardMiB) throw new ProblemException(ProblemException.NoCard);
-        Directory.CreateDirectory(folders.Data);
-        var have = new DirectoryInfo(folders.Data).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
-        if (machine.FreeBytes(folders.Data) < NeededBytes - have) throw new ProblemException(ProblemException.DiskFull);
+        Directory.CreateDirectory(folders.Large);
+        var have = new[] { folders.Python, folders.Models, folders.Cache }.Where(Directory.Exists)
+            .Sum(f => new DirectoryInfo(f).EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length));
+        if (machine.FreeBytes(folders.Large) < NeededBytes - have) throw new ProblemException(ProblemException.DiskFull);
         if (!machine.HasRuntime()) throw new ProblemException(ProblemException.InstallFailed, "Visual C++ runtime is missing");
     }
 
@@ -129,7 +132,7 @@ public sealed class Setup(Folders folders, string workerFolder, IMachine machine
         List<string> arguments = ["-m", "pip", "install", "--no-index", "--find-links", Wheels, "--require-hashes", "--no-deps", "--no-build-isolation",
             "--no-warn-script-location", "--no-cache-dir", "--disable-pip-version-check", "-r", requirements];
         if (again) arguments.Add("--force-reinstall");
-        var code = await processes.RunAsync(new Command(Exe, arguments, new Dictionary<string, string> { ["PIP_CONFIG_FILE"] = "NUL", ["PYTHONUTF8"] = "1" }, folders.Data),
+        var code = await processes.RunAsync(new Command(Exe, arguments, new Dictionary<string, string> { ["PIP_CONFIG_FILE"] = "NUL", ["PYTHONUTF8"] = "1" }, folders.Large),
             line => log.Write("pip: " + line), ct);
         if (code != 0) throw new ProblemException(ProblemException.InstallFailed, "pip ended with " + code);
     }
@@ -138,7 +141,7 @@ public sealed class Setup(Folders folders, string workerFolder, IMachine machine
     {
         Directory.CreateDirectory(folders.Models);
         var failure = ProblemException.DownloadFailed;
-        var code = await processes.RunAsync(new Command(Exe, [Path.Combine(workerFolder, "fetch.py"), "--models", folders.Models], new Dictionary<string, string> { ["PYTHONUTF8"] = "1" }, folders.Data), line =>
+        var code = await processes.RunAsync(new Command(Exe, [Path.Combine(workerFolder, "fetch.py"), "--models", folders.Models], new Dictionary<string, string> { ["PYTHONUTF8"] = "1" }, folders.Large), line =>
         {
             if (Parse(line) is not { } said) log.Write("fetch: " + line);
             else if (said["error"]?.ToString() == ProblemException.DiskFull) failure = ProblemException.DiskFull;

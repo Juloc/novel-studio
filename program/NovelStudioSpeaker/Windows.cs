@@ -7,15 +7,6 @@ using Microsoft.Win32;
 
 namespace NovelStudio.Speaker;
 
-/// <summary>DPAPI: only this Windows user can read what it locks.</summary>
-internal sealed class UserProtector : IProtector
-{
-    private static readonly byte[] Purpose = "Novel Studio speaking program"u8.ToArray();
-
-    public byte[] Protect(byte[] plain) => ProtectedData.Protect(plain, Purpose, DataProtectionScope.CurrentUser);
-    public byte[] Unprotect(byte[] locked) => ProtectedData.Unprotect(locked, Purpose, DataProtectionScope.CurrentUser);
-}
-
 internal sealed class Pc : IMachine
 {
     public async Task<long> CardMemoryAsync(CancellationToken ct)
@@ -39,6 +30,54 @@ internal sealed class Pc : IMachine
     public long FreeBytes(string folder) => new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder))!).AvailableFreeSpace;
 
     public bool HasRuntime() => new[] { "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" }.All(f => File.Exists(Path.Combine(Environment.SystemDirectory, f)));
+
+    public IReadOnlyList<Drive> Drives() => DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady)
+        .Select(d => new Drive(d.RootDirectory.FullName, d.AvailableFreeSpace)).ToList();
+}
+
+/// <summary>Whether something has the whole screen (<see cref="FullScreen"/> decides).</summary>
+internal sealed partial class Display : IScreen
+{
+    public bool Busy()
+    {
+        if (SHQueryUserNotificationState(out var state) != 0) state = 5;
+        var front = GetForegroundWindow();
+        if (front == 0) return FullScreen.Busy(state, false, false, false);
+        var name = new char[64];
+        var shell = front == GetShellWindow() || front == GetDesktopWindow()
+            || new string(name, 0, GetClassNameW(front, name, name.Length)) is "Progman" or "WorkerW" or "Shell_TrayWnd";
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        var covers = Native.GetWindowRect(front, out var at) && GetMonitorInfoW(MonitorFromWindow(front, 2), ref info)
+            && at.Left <= info.Monitor.Left && at.Top <= info.Monitor.Top && at.Right >= info.Monitor.Right && at.Bottom >= info.Monitor.Bottom;
+        var titled = (GetWindowLongW(front, -16) & 0x00C00000) == 0x00C00000;       // WS_CAPTION
+        return FullScreen.Busy(state, covers, titled, shell);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public Native.Rect Monitor, Work;
+        public int Flags;
+    }
+
+    [DllImport("shell32")]
+    private static extern int SHQueryUserNotificationState(out int state);
+    [DllImport("user32")]
+    private static extern nint GetForegroundWindow();
+    [DllImport("user32")]
+    private static extern nint GetShellWindow();
+    [DllImport("user32")]
+    private static extern nint GetDesktopWindow();
+    [DllImport("user32", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(nint window, [Out] char[] name, int most);
+    [DllImport("user32")]
+    private static extern nint MonitorFromWindow(nint window, int flags);
+    [DllImport("user32")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
+    [DllImport("user32")]
+    private static extern int GetWindowLongW(nint window, int index);
 }
 
 /// <summary>What the program puts into Windows for this user, without administrator rights. With a data folder of a test nothing of it is touched.</summary>
@@ -55,7 +94,12 @@ internal sealed class Installation(Folders folders, bool test, Texts texts)
 
     public void Register(string version)
     {
-        if (test) return;
+        if (test)
+        {
+            // a test sees that a shortcut can be written, in its own folder
+            Shortcut.Create(Path.Combine(folders.Data, Name + ".lnk"), folders.Exe, folders.Install);
+            return;
+        }
         using (var key = Registry.CurrentUser.CreateSubKey(UninstallKey))
         {
             key.SetValue("DisplayName", Name);
@@ -68,18 +112,7 @@ internal sealed class Installation(Folders folders, bool test, Texts texts)
             key.SetValue("NoRepair", 1);
         }
         foreach (var old in Shortcuts) File.Delete(old);
-        CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Name + ".lnk"));
-    }
-
-    // the shell's own object for .lnk files
-    private void CreateShortcut(string file)
-    {
-        var type = Type.GetTypeFromProgID("WScript.Shell")!;
-        var shell = Activator.CreateInstance(type)!;
-        var link = type.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, [file])!;
-        link.GetType().InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty, null, link, [folders.Exe]);
-        link.GetType().InvokeMember("WorkingDirectory", System.Reflection.BindingFlags.SetProperty, null, link, [folders.Install]);
-        link.GetType().InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
+        Shortcut.Create(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Name + ".lnk"), folders.Exe, folders.Install);
     }
 
     public bool Autostart
@@ -106,7 +139,7 @@ internal sealed class Installation(Folders folders, bool test, Texts texts)
     private bool _testAutostart;
 
     /// <summary>Everything the program made. Its own file is running, so a small command removes it a moment later.</summary>
-    public void Remove()
+    public void Remove(Folders where)
     {
         if (!test)
         {
@@ -114,7 +147,7 @@ internal sealed class Installation(Folders folders, bool test, Texts texts)
             Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
             foreach (var shortcut in Shortcuts) File.Delete(shortcut);
         }
-        folders.RemoveData();
+        where.RemoveData();
         var files = string.Join(' ', new[] { folders.Exe, folders.Exe + ".old" }.Select(f => $"\"{f}\""));
         Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /c ping -n 4 127.0.0.1 >nul & del /f /q {files} & rmdir \"{folders.Install}\"")
         {
@@ -181,17 +214,6 @@ internal sealed class Instance : IDisposable
 
 internal static partial class Native
 {
-    [DllImport("dwmapi")]
-    public static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
-
-    [DllImport("user32")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool DestroyIcon(nint icon);
-
-    [DllImport("user32")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool PrintWindow(nint window, nint hdc, uint flags);
-
     [StructLayout(LayoutKind.Sequential)]
     public struct Rect { public int Left, Top, Right, Bottom; }
 
@@ -199,14 +221,8 @@ internal static partial class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GetWindowRect(nint window, out Rect rect);
 
-    [DllImport("dwmapi")]
-    public static extern int DwmGetWindowAttribute(nint window, int attribute, out Rect value, int size);
-
-    public static bool SystemIsDark()
-    {
-        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-        return key?.GetValue("AppsUseLightTheme") is 0;
-    }
+    [DllImport("user32", CharSet = CharSet.Unicode)]
+    public static extern int MessageBoxW(nint owner, string text, string caption, int type);
 
     public static void Open(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
 }

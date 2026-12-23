@@ -52,12 +52,24 @@ public sealed class Texts(bool german)
     public string StartingHeading => T("Einen Moment", "One moment");
     public string StartingSentence => T("Das Sprechprogramm startet.", "The speaking program is starting.");
 
+    public string GameHeading => T("Macht gerade Pause", "Taking a break");
+    public string GameSentence => T("Ein Spiel oder Film läuft im Vollbild. Danach geht es von selbst weiter.", "A game or film fills the screen. It goes on by itself afterwards.");
+    public string GameButton => T("Trotzdem weitermachen", "Go on anyway");
+
+    public string DriveHeading => T("Wohin mit den Stimmen?", "Where should the voices go?");
+    public string DriveSentence => T("Sie brauchen etwa 15 GB.", "They need about 15 GB.");
+    public string DriveName => T("Laufwerk", "Drive");
+    public string DriveButton => T("Weiter", "Continue");
+    public string DriveLabel(string letter, long free) => T($"{letter} · {free >> 30} GB frei", $"{letter} · {free >> 30} GB free");
+    public string DriveGoneHeading => T("Laufwerk fehlt", "Drive missing");
+    public string DriveGoneSentence(string letter) => T($"Das Laufwerk {letter} ist nicht da. Schließ es an und versuch es noch einmal.", $"Drive {letter} is not there. Connect it and try again.");
+
     public string RetryButton => T("Erneut versuchen", "Try again");
 
-    public (string Heading, string Sentence) Problem(string code, bool runtimeMissing = false) => code switch
+    public (string Heading, string Sentence) Problem(string code, bool runtimeMissing = false, string drive = "C:") => code switch
     {
         ProblemException.NoCard => (T("Keine passende Grafikkarte", "No suitable graphics card"), T("Zum Sprechen braucht es eine NVIDIA-Grafikkarte mit mindestens 8 GB.", "Speaking needs an NVIDIA graphics card with at least 8 GB.")),
-        ProblemException.DiskFull => (T("Zu wenig Speicherplatz", "Not enough disk space"), T("Mach etwa 25 GB auf dem Laufwerk C: frei.", "Free about 25 GB on drive C:.")),
+        ProblemException.DiskFull => (T("Zu wenig Speicherplatz", "Not enough disk space"), T($"Mach etwa 25 GB auf dem Laufwerk {drive} frei.", $"Free about 25 GB on drive {drive}.")),
         ProblemException.DownloadFailed => (T("Herunterladen abgebrochen", "Download failed"), T("Prüf deine Internetverbindung. Was schon geladen ist, bleibt erhalten.", "Check your internet connection. What is already loaded is kept.")),
         ProblemException.InstallFailed when runtimeMissing => (T("Etwas fehlt in Windows", "Something is missing in Windows"), T("Installier die „Microsoft Visual C++ Redistributable“ (x64) und versuch es noch einmal.", "Install the “Microsoft Visual C++ Redistributable” (x64) and try again.")),
         ProblemException.InstallFailed => (T("Einrichten fehlgeschlagen", "Setup failed"), T("Versuch es noch einmal. Hilft das nicht, starte den PC neu.", "Try again. If that does not help, restart the PC.")),

@@ -102,6 +102,15 @@ public sealed class FakeMachine : IMachine
     public Task<long> CardMemoryAsync(CancellationToken ct) => Task.FromResult(Card);
     public long FreeBytes(string folder) => Free;
     public bool HasRuntime() => Runtime;
+    public List<Drive> Fixed { get; } = [new(Path.GetPathRoot(Path.GetTempPath())!, 200L << 30), new("Q:\\", 10L << 30)];
+    public IReadOnlyList<Drive> Drives() => Fixed;
+}
+
+public sealed class FakeScreen : IScreen
+{
+    private volatile bool _busy;
+    public bool IsBusy { get => _busy; set => _busy = value; }
+    public bool Busy() => _busy;
 }
 
 public sealed class FakeProcesses(Func<Command, Action<string>, CancellationToken, Task<int>> run) : IProcesses

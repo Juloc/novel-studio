@@ -4,12 +4,17 @@ using System.Text.Json.Serialization;
 
 namespace NovelStudio.Speaker;
 
-/// <summary>The folders of the program. Data: python, models, cache, logs, worker, settings.json, key.bin.</summary>
+/// <summary>
+/// The folders of the program. Data (small, in the profile): logs, worker, settings.json, key.bin, an update. Large (python, models,
+/// cache, about 15 GB): on the drive the person chose; beside the small data until then.
+/// </summary>
 public sealed record Folders(string Data, string Install)
 {
-    public string Python => Path.Combine(Data, "python");
-    public string Models => Path.Combine(Data, "models");
-    public string Cache => Path.Combine(Data, "cache");
+    private readonly string? _large;
+    public string Large { get => _large ?? Data; init => _large = value; }
+    public string Python => Path.Combine(Large, "python");
+    public string Models => Path.Combine(Large, "models");
+    public string Cache => Path.Combine(Large, "cache");
     public string Logs => Path.Combine(Data, "logs");
     public string Worker => Path.Combine(Data, "worker");
     public string SettingsFile => Path.Combine(Data, "settings.json");
@@ -21,9 +26,10 @@ public sealed record Folders(string Data, string Install)
     {
         foreach (var folder in new[] { Python, Models, Cache, Logs, Worker })
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
-        foreach (var file in new[] { SettingsFile, KeyFile }.Where(File.Exists))
+        foreach (var file in new[] { SettingsFile, KeyFile, Path.Combine(Data, "update.exe") }.Where(File.Exists))
             File.Delete(file);
-        if (Directory.Exists(Data) && !Directory.EnumerateFileSystemEntries(Data).Any()) Directory.Delete(Data);
+        foreach (var folder in new[] { Large, Data })
+            if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
     }
 }
 
@@ -34,6 +40,10 @@ public sealed class Settings
     public bool Paused { get; set; }
     /// <summary>Start with Windows was switched on once, after the first setup; from then on it is the person's choice.</summary>
     public bool AutostartSet { get; set; }
+    /// <summary>The folder of the large part, on the chosen drive; null until it is chosen.</summary>
+    public string? Large { get; set; }
+    /// <summary>The setup was finished there once: from then on a folder that is gone is a missing drive, not a new PC.</summary>
+    public bool SetUp { get; set; }
 
     public static Settings Load(string file)
     {

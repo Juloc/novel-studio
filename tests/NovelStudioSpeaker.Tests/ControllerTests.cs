@@ -17,6 +17,10 @@ public class ControllerTests : IDisposable
     private Command? _workerCommand;
     private int _state = 204;
     private bool _autostart, _missing;
+    private readonly FakeScreen _screen = new();
+    private readonly FakeMachine _machine = new();
+    private readonly Clock _clock = new();
+    private int _starts, _ends;
 
     public ControllerTests()
     {
@@ -45,6 +49,16 @@ public class ControllerTests : IDisposable
         return into.ToArray();
     }
 
+    /// <summary>A PC that is connected and whose drive is chosen.</summary>
+    private Controller Connected(Action<Settings>? change = null)
+    {
+        var settings = new Settings { Address = _app.Url, Large = _temp.Folders.Data };
+        change?.Invoke(settings);
+        settings.Save(_temp.Folders.SettingsFile);
+        new KeyStore(_temp.Folders.KeyFile, new Scrambled()).Write("cak_thekeythekeythekey");
+        return Make();
+    }
+
     private Controller Make(bool write = true)
     {
         var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(_python));
@@ -53,17 +67,23 @@ public class ControllerTests : IDisposable
             if (!command.Arguments.Contains("--events")) return 0;
             _workerCommand = command;
             _say = line;
+            Interlocked.Increment(ref _starts);
             line("{\"state\":\"ready\"}");
             _worker.TrySetResult();
-            await Task.Delay(Timeout.Infinite, ct);
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            finally { Interlocked.Increment(ref _ends); }
             return 0;
         });
         // the files of the embedded lock are not fetched: the step counts as done
         if (write) Assert.False(new Setup(_temp.Folders, WorkerFiles.Write(_temp.Folders, "1.0"), new FakeMachine(), processes, new Downloader(_http), Sources.Public, new Log(_temp.Path)).Done);
-        var services = new Services(new Scrambled(), new FakeMachine(), processes, new Downloader(_http, (_, _) => Task.CompletedTask),
+        var services = new Services(new Scrambled(), _machine, processes, new Downloader(_http, (_, _) => Task.CompletedTask),
             new Sources(new(_app.Url + "/python.zip", _python.Length, sha), new(_app.Url + "/pip.whl", _python.Length, sha)),
             url => { if (url.Contains("/settings/worker/connect", StringComparison.Ordinal)) _ = AllowAsync(url); },
-            on => _autostart = on, address => new AppClient(address));
+            on => _autostart = on, address => new AppClient(address), _screen)
+        {
+            LargeFolder = (data, _) => data,
+            ScreenEvery = TimeSpan.FromMilliseconds(20),
+        } with { Clock = _clock };
         var controller = new Controller(_temp.Folders, services, new Texts(true), new Log(_temp.Folders.Logs), "My PC!", "1.0", Path.Combine(_temp.Path, "none.exe"));
         controller.Changed += v => { lock (_seen) _seen.Add(v.Kind); };
         return controller;
@@ -110,6 +130,13 @@ public class ControllerTests : IDisposable
         controller.Press(_app.Url);
         Assert.Equal(ViewKind.Start, controller.Current.Kind);
         controller.Press();
+        await Wait.For(() => controller.Current.Kind == ViewKind.Drive);
+        Assert.Equal(0, _starts);
+        var there = _machine.Fixed[0].Root;
+        Assert.Equal(there, controller.Current.Chosen);
+        controller.Press("Q:\\");       // not enough room: nothing happens
+        Assert.Equal(ViewKind.Drive, controller.Current.Kind);
+        controller.Press(there);
         await _worker.Task.WaitAsync(TimeSpan.FromSeconds(20));
         await Wait.For(() => controller.Current.Kind == ViewKind.Ready);
         Assert.True(_autostart);
@@ -131,11 +158,8 @@ public class ControllerTests : IDisposable
     [Fact]
     public async Task A_setup_that_fails_is_reported_and_a_401_asks_to_connect_again()
     {
-        var controller = Make();
-        controller.UseAddress(_app.Url);
-        var client = new KeyStore(_temp.Folders.KeyFile, new Scrambled());
-        client.Write("cak_thekeythekeythekey");
         _state = 401;
+        var controller = Connected();
         controller.Start();
         await Wait.For(() => controller.Current.Kind == ViewKind.Start);
         Assert.Contains("neu", controller.Current.Sentence, StringComparison.Ordinal);
@@ -147,9 +171,7 @@ public class ControllerTests : IDisposable
     [Fact]
     public async Task A_problem_of_the_setup_is_shown_and_told()
     {
-        var controller = Make();
-        controller.UseAddress(_app.Url);
-        new KeyStore(_temp.Folders.KeyFile, new Scrambled()).Write("cak_thekeythekeythekey");
+        var controller = Connected();
         // nothing is there to download
         _missing = true;
         controller.Start();
@@ -157,4 +179,54 @@ public class ControllerTests : IDisposable
         await Wait.For(() => _app.Asked.Any(a => a.Path == "/api/worker/v1/state" && a.Body.Contains("download_failed", StringComparison.Ordinal)));
         await controller.StopAsync();
     }
+
+    [Fact]
+    public async Task Games_go_first_and_it_goes_on_a_minute_after()
+    {
+        var controller = Connected();
+        SkipDownloads();
+        controller.Start();
+        await Wait.For(() => controller.Current.Kind == ViewKind.Ready);
+        _screen.IsBusy = true;
+        await Wait.For(() => controller.Current.Kind == ViewKind.Game);
+        await Wait.For(() => _ends == 1);       // the worker is gone, and with it the models
+        await Wait.For(() => _app.Asked.Any(a => a.Path == "/api/worker/v1/state" && a.Body.Contains("waiting", StringComparison.Ordinal)));
+        _screen.IsBusy = false;
+        await Task.Delay(200);
+        Assert.Equal(1, _starts);       // not before the minute is over
+        _clock.Add(GameGate.After);
+        await Wait.For(() => _starts == 2);
+        // "go on anyway" holds while this full screen lasts
+        _screen.IsBusy = true;
+        await Wait.For(() => controller.Current.Kind == ViewKind.Game);
+        controller.Press();
+        await Wait.For(() => _starts == 3);
+        await Task.Delay(200);
+        Assert.Equal(ViewKind.Ready, controller.Current.Kind);
+        await controller.StopAsync();
+        Assert.Equal(3, _ends);
+    }
+
+    [Fact]
+    public async Task A_drive_that_is_missing_is_a_problem_and_nothing_is_loaded_anew()
+    {
+        var missing = OperatingSystem.IsWindows() ? "Q:\\NovelStudioSpeaker" : Path.Combine(_temp.Path, "unplugged");
+        var controller = Connected(s => (s.Large, s.SetUp) = (missing, true));
+        controller.Start();
+        Assert.Equal(ViewKind.Problem, controller.Current.Kind);
+        Assert.Equal(Glyph.Disk, controller.Current.Glyph);
+        await Task.Delay(200);
+        Assert.Equal(0, _starts);
+        Assert.False(Directory.Exists(missing));
+        await controller.DisconnectAsync();
+        Assert.Null(Settings.Load(_temp.Folders.SettingsFile).Large);
+    }
+}
+
+/// <summary>The real time plus what a test adds.</summary>
+public sealed class Clock : TimeProvider
+{
+    private long _added;
+    public void Add(TimeSpan time) => Interlocked.Add(ref _added, time.Ticks);
+    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + TimeSpan.FromTicks(Interlocked.Read(ref _added));
 }

@@ -1,196 +1,152 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Templates;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Styling;
+
 namespace NovelStudio.Speaker;
 
 /// <summary>The small window: it only draws a <see cref="View"/> and tells when the one button is pressed.</summary>
-internal sealed class MainWindow : Form
+internal sealed class MainWindow : Window
 {
-    private const int Wide = 400, High = 300, Edge = 32, Gap = 12;
-
-    private readonly Tile _tile = new();
-    private readonly Words _heading = new(), _sentence = new();
-    private readonly TextBox _address = new() { BorderStyle = BorderStyle.None, TextAlign = HorizontalAlignment.Center };
-    private readonly Panel _field = new();
-    private readonly Bar _bar = new();
-    private readonly RoundButton _button = new();
-    private readonly Texts _texts;
-    private readonly List<Font> _fonts = [];
-    private View _view;
-    private Palette _colors = Palette.Of(false);
-
-    public MainWindow(Texts texts, Icon icon)
+    private readonly Tile _tile = new() { HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly TextBlock _heading = Line(18, 24, FontWeight.SemiBold), _sentence = Line(14, 21, FontWeight.Normal);
+    private readonly TextBox _address = new() { Height = 36, MinHeight = 36, FontSize = 14, TextAlignment = TextAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(8) };
+    private readonly ComboBox _drives = new() { Height = 36, MinHeight = 36, FontSize = 14, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, CornerRadius = new CornerRadius(8) };
+    private readonly ProgressBar _bar = new() { Height = 6, MinHeight = 6, MinWidth = 0, Maximum = 1, CornerRadius = new CornerRadius(3), Foreground = new SolidColorBrush(Palette.Fill), Focusable = false };
+    private readonly Panel _middle = new();
+    private readonly Button _button = new()
     {
-        _texts = texts;
+        Height = 36, FontSize = 14, FontWeight = FontWeight.SemiBold, Padding = new Thickness(20, 0), CornerRadius = new CornerRadius(8), IsDefault = true,
+        HorizontalAlignment = HorizontalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+        Cursor = new Cursor(StandardCursorType.Hand),
+    };
+    private readonly Border _root;
+    private View _view;
+
+    public MainWindow(Texts texts)
+    {
         _view = View.Of(texts, ViewKind.Starting);
-        Text = "Novel Studio";
-        Icon = icon;
-        AutoScaleMode = AutoScaleMode.None;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        KeyPreview = true;
-        _address.AccessibleName = texts.AddressLabel;
-        _field.Controls.Add(_address);
-        _field.Paint += (_, e) =>
+        Title = "Novel Studio";
+        using (var icon = typeof(MainWindow).Assembly.GetManifestResourceStream("app.ico")!) Icon = new WindowIcon(icon);
+        Width = 400;
+        Height = 300;
+        CanResize = false;
+        CanMaximize = false;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+
+        AutomationProperties.SetName(_address, texts.AddressLabel);
+        AutomationProperties.SetName(_drives, texts.DriveName);
+        AutomationProperties.SetLiveSetting(_heading, AutomationLiveSetting.Polite);
+        AutomationProperties.SetLiveSetting(_sentence, AutomationLiveSetting.Polite);
+        _middle.Children.AddRange([_bar, _address, _drives]);
+        var stack = new StackPanel { Spacing = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(32, 12) };
+        stack.Children.AddRange([_tile, _heading, _sentence, _middle, _button]);
+        Content = _root = new Border { Child = stack };
+
+        _button.Click += (_, _) => Pressed?.Invoke(_view.AsksAddress ? _address.Text : (_drives.SelectedItem as ComboBoxItem)?.Tag as string);
+        KeyDown += (_, e) =>
         {
-            using var pen = new Pen(_address.Focused ? Palette.Fill : _colors.FieldLine, Scaling * (_address.Focused ? 2 : 1));
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var path = Draw.Round(new RectangleF(1, 1, _field.Width - 3, _field.Height - 3), 8 * Scaling);
-            e.Graphics.DrawPath(pen, path);
+            if (e.Key == Key.Escape) Hide();
         };
-        _address.GotFocus += (_, _) => _field.Invalidate();
-        _address.LostFocus += (_, _) => _field.Invalidate();
-        _tile.TabIndex = 0;
-        _field.TabIndex = 1;
-        _button.TabIndex = 2;
-        _button.Click += (_, _) => Pressed?.Invoke(_address.Text);
-        Controls.AddRange([_tile, _heading, _sentence, _field, _bar, _button]);
-        AcceptButton = _button;
-        Theme(Native.SystemIsDark());
+        ActualThemeVariantChanged += (_, _) => Paint();
+        Paint();
         Show(_view);
     }
 
-    public event Action<string>? Pressed;
+    public event Action<string?>? Pressed;
 
-    /// <summary>A scale for a picture; else the one of the screen.</summary>
-    public float? ForcedScale { get; init; }
+    /// <summary>The whole inside, for a picture at another scale.</summary>
+    public Control Inside => _root;
 
-    private float Scaling => ForcedScale ?? DeviceDpi / 96f;
-
-    private int Px(float logical) => (int)Math.Round(logical * Scaling);
+    private static TextBlock Line(double size, double height, FontWeight weight) =>
+        new() { FontSize = size, LineHeight = height, FontWeight = weight, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
 
     public void Show(View view)
     {
-        var changed = view.Heading != _view.Heading;
-        var asked = view.AsksAddress && !_field.Visible;
+        var before = _view;
         _view = view;
         _tile.Glyph = view.Glyph;
-        _tile.AccessibleName = view.Heading;
         _heading.Text = view.Heading;
         _sentence.Text = view.Sentence;
-        _button.Text = view.Button;
-        _button.AccessibleName = view.Button;
-        _bar.AccessibleName = view.Progress is >= 0 ? $"{Texts.Percent(view.Progress.Value)} %" : view.Heading;
-        Arrange();
-        if (asked) _address.Focus();
-        if (changed && IsHandleCreated)
+        _button.Content = view.Button;
+        AutomationProperties.SetName(_button, view.Button);
+        var list = view.Drives is not null;
+        _address.IsVisible = view.AsksAddress;
+        _drives.IsVisible = list;
+        // the bar keeps its place when there is no progress
+        _bar.IsVisible = !view.AsksAddress && !list;
+        _bar.Opacity = view.Progress is null ? 0 : 1;
+        _bar.IsIndeterminate = view.Progress < 0;
+        _bar.Value = view.Progress is >= 0 ? view.Progress.Value : 0;
+        AutomationProperties.SetName(_bar, view.Progress is >= 0 ? $"{Texts.Percent(view.Progress.Value)} %" : view.Heading);
+        AutomationProperties.SetAccessibilityView(_bar, view.Progress is null ? Avalonia.Automation.AccessibilityView.Raw : Avalonia.Automation.AccessibilityView.Default);
+        _middle.Height = view.AsksAddress || list ? 36 : 6;
+        if (list && !ReferenceEquals(before.Drives, view.Drives))
         {
-            _heading.AccessibilityObject.RaiseLiveRegionChanged();
-            _sentence.AccessibilityObject.RaiseLiveRegionChanged();
+            var items = view.Drives!.Select(d => new ComboBoxItem { Content = d.Label, Tag = d.Root, IsEnabled = d.Selectable, HorizontalContentAlignment = HorizontalAlignment.Center }).ToList();
+            _drives.ItemsSource = items;
+            _drives.SelectedItem = items.FirstOrDefault(i => (string)i.Tag! == view.Chosen);
         }
+        _button.IsEnabled = !list || view.Chosen is not null;
+        if (view.AsksAddress && !before.AsksAddress) _address.Focus();
     }
 
-    public void Theme(bool dark)
+    // the colours of the approved design, on top of the Fluent theme
+    private void Paint()
     {
-        _colors = Palette.Of(dark);
-        BackColor = _colors.Window;
-        foreach (var control in new Control[] { _tile, _heading, _sentence, _field, _bar, _button }) control.BackColor = _colors.Window;
-        _heading.ForeColor = _colors.Text;
-        _sentence.ForeColor = _colors.Muted;
-        _address.BackColor = _colors.Window;
-        _address.ForeColor = _colors.Text;
-        _bar.Track = _colors.Track;
-        _button.Ring = _colors.Text;
-        if (IsHandleCreated)
+        var colors = Palette.Of(ActualThemeVariant == ThemeVariant.Dark);
+        Background = _root.Background = new SolidColorBrush(colors.Window);
+        _heading.Foreground = new SolidColorBrush(colors.Text);
+        _sentence.Foreground = new SolidColorBrush(colors.Muted);
+        _bar.Background = new SolidColorBrush(colors.Track);
+        void Set(string key, Color color) => Resources[key] = new SolidColorBrush(color);
+        foreach (var (state, fill) in new[] { ("", Palette.Button), ("PointerOver", Palette.ButtonOver), ("Pressed", Palette.ButtonOver) })
         {
-            var on = dark ? 1 : 0;
-            _ = Native.DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int));       // the title bar as well
+            Set("ButtonBackground" + state, fill);
+            Set("ButtonForeground" + state, Palette.ButtonText);
+            Set("ButtonBorderBrush" + state, fill);
         }
-        _dark = dark;
-        Invalidate(true);
-    }
-
-    private bool _dark;
-
-    private Font Font_(string family, float size)
-    {
-        var font = new Font(family, size * Scaling, GraphicsUnit.Pixel);
-        _fonts.Add(font);
-        return font;
-    }
-
-    private float _fontsFor;
-
-    private void Arrange()
-    {
-        if (_fontsFor != Scaling)
+        foreach (var state in new[] { "", "PointerOver", "Focused" })
         {
-            _fontsFor = Scaling;
-            _heading.Font = Font_("Segoe UI Semibold", 18);
-            _sentence.Font = Font_("Segoe UI", 14);
-            _button.Font = Font_("Segoe UI Semibold", 14);
-            _address.Font = Font_("Segoe UI", 14);
-            ClientSize = new Size(Px(Wide), Px(High));
+            Set("TextControlBackground" + state, colors.Window);
+            Set("TextControlForeground" + state, colors.Text);
+            Set("TextControlBorderBrush" + state, state == "Focused" ? Palette.Fill : colors.FieldLine);
         }
-        _heading.LineHeight = 24 * Scaling;
-        _sentence.LineHeight = 21 * Scaling;
-        _button.Scaling = Scaling;
-
-        var inner = Px(Wide - 2 * Edge);
-        var heading = Px(24) * _heading.Lines(inner).Count;
-        var sentence = Px(21) * _sentence.Lines(inner).Count;
-        // the bar keeps its place when there is no progress; the address field stands there when asked for
-        var middle = _view.AsksAddress ? Px(36) : Px(6);
-        var total = Px(64) + Px(Gap) + heading + Px(Gap) + sentence + Px(Gap) + middle + Px(Gap) + Px(36);
-        var y = Math.Max(Px(12), (Px(High) - total) / 2);
-        _tile.SetBounds((Px(Wide) - Px(64)) / 2, y, Px(64), Px(64));
-        y += Px(64) + Px(Gap);
-        _heading.SetBounds(Px(Edge), y, inner, heading);
-        y += heading + Px(Gap);
-        _sentence.SetBounds(Px(Edge), y, inner, sentence);
-        y += sentence + Px(Gap);
-        _field.Visible = _view.AsksAddress;
-        _field.SetBounds(Px(Edge), y, inner, Px(36));
-        _address.SetBounds(Px(10), (Px(36) - _address.PreferredHeight) / 2, inner - Px(20), _address.PreferredHeight);
-        _bar.Visible = !_view.AsksAddress && _view.Progress is not null;
-        _bar.SetBounds(Px(Edge), y, inner, Px(6));
-        _bar.Value = _view.Progress ?? 0;
-        y += middle + Px(Gap);
-        // as wide as its words, with room; the ring of the focus needs 4 around it
-        var width = Math.Min(inner, TextRenderer.MeasureText(_button.Text, _button.Font).Width + Px(40));
-        _button.SetBounds((Px(Wide) - width) / 2 - Px(4), y - Px(4), width + Px(8), Px(36) + Px(8));
-        _button.Invalidate();
+        foreach (var state in new[] { "", "PointerOver", "Pressed" })
+        {
+            Set("ComboBoxBackground" + state, colors.Window);
+            Set("ComboBoxBorderBrush" + state, colors.FieldLine);
+            Set("ComboBoxForeground" + state, colors.Text);
+        }
+        _button.FocusAdorner = Ring(colors.Text, 10);
+        _drives.FocusAdorner = Ring(colors.Text, 10);
     }
 
-    /// <summary>For a picture: the focus ring shown.</summary>
-    public void ShowRing() => _button.AlwaysRing = true;
+    private static FuncTemplate<Control> Ring(Color color, double radius) =>
+        new(() => new Border { BorderBrush = new SolidColorBrush(color), BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(radius), Margin = new Thickness(-4) });
+
+    /// <summary>For a picture: the focus as the keyboard gives it, and a typed address.</summary>
+    public void FocusButton() => _button.Focus(NavigationMethod.Tab);
 
     public void TypeAddress(string text)
     {
         _address.Text = text;
-        _address.Select(text.Length, 0);
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        Theme(_dark);
-    }
-
-    protected override void OnDpiChanged(DpiChangedEventArgs e)
-    {
-        base.OnDpiChanged(e);
-        Arrange();
-    }
-
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        if (e.KeyCode == Keys.Escape) Hide();
-        base.OnKeyDown(e);
+        _address.CaretIndex = text.Length;
     }
 
     // closing the window keeps the program running beside the clock
-    protected override void OnFormClosing(FormClosingEventArgs e)
+    protected override void OnClosing(WindowClosingEventArgs e)
     {
-        if (e.CloseReason == CloseReason.UserClosing)
+        if (e.CloseReason == WindowCloseReason.WindowClosing && !e.IsProgrammatic)
         {
             e.Cancel = true;
             Hide();
         }
-        base.OnFormClosing(e);
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing) foreach (var font in _fonts) font.Dispose();
-        base.Dispose(disposing);
+        base.OnClosing(e);
     }
 }

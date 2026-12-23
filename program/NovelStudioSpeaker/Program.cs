@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
-using Microsoft.Win32;
+using Avalonia;
+using Avalonia.Controls;
 
 namespace NovelStudio.Speaker;
 
@@ -12,7 +13,6 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        ApplicationConfiguration.Initialize();
         var texts = Texts.ForSystem();
 
         // for tests: folders of one's own; then nothing is written into Windows, and a worker of one's own can be given
@@ -25,7 +25,7 @@ internal static class Program
         var own = Environment.ProcessPath!;
         AppDomain.CurrentDomain.UnhandledException += (_, e) => new Log(folders.Logs).Write("crashed: " + e.ExceptionObject);
 
-        if (Argument(args, "--pictures") is { } pictures) return Pictures.Make(pictures);
+        if (Argument(args, "--pictures") is { } pictures) return Start(app => Pictures.Make(app, pictures));
         if (args.Contains("--uninstall")) return Uninstall(folders, installation, instance, texts, args.Contains("--quiet") && testData is not null);
         if (int.TryParse(Argument(args, "--after"), out var before)) WaitFor(before);
 
@@ -42,8 +42,7 @@ internal static class Program
         Updater.Tidy(folders.Exe);
         if (Directory.Exists(folders.Cache)) File.Delete(Path.Combine(folders.Cache, "update.exe"));
         installation.Register(Version);
-        Run(folders, installation, instance, texts, address, args.Contains("--background"));
-        return 0;
+        return Start(app => Run(app, folders, installation, instance, texts, address, args.Contains("--background")));
     }
 
     private static string? Argument(string[] args, string name)
@@ -94,7 +93,8 @@ internal static class Program
 
     private static int Uninstall(Folders folders, Installation installation, Instance instance, Texts texts, bool quiet)
     {
-        if (!quiet && MessageBox.Show(texts.UninstallQuestion, "Novel Studio", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return 1;
+        // OK and Cancel, a question, Cancel chosen already
+        if (!quiet && Native.MessageBoxW(0, texts.UninstallQuestion, "Novel Studio", 0x1 | 0x20 | 0x100) != 1) return 1;
         if (!instance.Take(TimeSpan.Zero))
         {
             instance.Tell("quit");
@@ -103,37 +103,38 @@ internal static class Program
         using (var world = new World(folders, installation))
         {
             var controller = new Controller(folders, world.Services, texts, world.Log, Environment.MachineName, Version, folders.Exe);
+            var where = controller.Folders;       // before disconnecting forgets a drive that is not there
             controller.DisconnectAsync().GetAwaiter().GetResult();
+            installation.Remove(where);
         }
-        installation.Remove();
-        if (!quiet) MessageBox.Show(texts.UninstallDone, "Novel Studio", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (!quiet) _ = Native.MessageBoxW(0, texts.UninstallDone, "Novel Studio", 0x40);
         return 0;
     }
 
-    private static void Run(Folders folders, Installation installation, Instance instance, Texts texts, string? address, bool background)
+    /// <summary>Avalonia with its loop; <paramref name="ready"/> builds what is shown once it is there.</summary>
+    private static int Start(Action<App> ready) =>
+        AppBuilder.Configure(() => new App(ready)).UsePlatformDetect().StartWithClassicDesktopLifetime([], ShutdownMode.OnExplicitShutdown);
+
+    private static void Run(App app, Folders folders, Installation installation, Instance instance, Texts texts, string? address, bool background)
     {
-        using var world = new World(folders, installation);
+        var world = new World(folders, installation);
         var controller = new Controller(folders, world.Services, texts, world.Log, Environment.MachineName, Version, folders.Exe);
-        using var icon = Draw.TrayIcon(SystemInformation.SmallIconSize.Width * 2);
-        using var window = new MainWindow(texts, icon);
-        _ = window.Handle;          // so that other threads can hand over to it from the start
-        using var context = new ApplicationContext();
+        var window = new MainWindow(texts);
         Tray? tray = null;
 
         void Open()
         {
             window.Show();
-            window.WindowState = FormWindowState.Normal;
+            window.WindowState = WindowState.Normal;
             window.Activate();
         }
-        void Later(Action action)
-        {
-            if (!window.IsDisposed) window.BeginInvoke(action);
-        }
+        void Later(Action action) => Avalonia.Threading.Dispatcher.UIThread.Post(action);
         async void Quit()
         {
             await controller.StopAsync();
-            context.ExitThread();
+            tray!.Dispose();
+            world.Dispose();
+            app.Quit();
         }
         async void Disconnect()
         {
@@ -141,7 +142,7 @@ internal static class Program
             Open();
         }
 
-        tray = new Tray(texts, icon, Open,
+        tray = new Tray(app, texts, Open,
             () =>
             {
                 if (controller.Settings.Paused) controller.Resume();
@@ -160,11 +161,11 @@ internal static class Program
             var start = new ProcessStartInfo(folders.Exe) { UseShellExecute = false };
             start.ArgumentList.Add("--after");
             start.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            if (!window.Visible) start.ArgumentList.Add("--background");
+            if (!window.IsVisible) start.ArgumentList.Add("--background");
             Process.Start(start);
             Quit();
         });
-        window.Pressed += typed => controller.Press(typed: typed);
+        window.Pressed += typed => controller.Press(typed);
         instance.Listen(told => Later(() =>
         {
             if (told == "quit") Quit();
@@ -178,16 +179,11 @@ internal static class Program
                 }), TaskScheduler.Default);
             }
         }));
-        SystemEvents.UserPreferenceChanged += Theme;
-        void Theme(object sender, UserPreferenceChangedEventArgs e) => Later(() => window.Theme(Native.SystemIsDark()));
 
         controller.UseAddress(address);
         controller.Start();
         Show(controller.Current);
         if (!background || !controller.Connected) Open();
-        Application.Run(context);
-        SystemEvents.UserPreferenceChanged -= Theme;
-        tray.Dispose();
     }
 
     /// <summary>The real world behind the controller.</summary>
@@ -204,8 +200,19 @@ internal static class Program
             Action<string> open = Environment.GetEnvironmentVariable("NOVEL_STUDIO_SPEAKER_DATA") is { } test
                 ? url => File.WriteAllText(Path.Combine(test, "open-url.txt"), url)
                 : Native.Open;
-            Services = new Services(new UserProtector(), new Pc(), _processes, new Downloader(_http), Sources.Public,
-                open, on => installation.Autostart = on, address => new AppClient(address)) { WorkerFolder = overridden };
+            var testData = Environment.GetEnvironmentVariable("NOVEL_STUDIO_SPEAKER_DATA");
+            Services = new Services(new Dpapi(), new Pc(), _processes, new Downloader(_http), Sources.Public,
+                open, on => installation.Autostart = on, address => new AppClient(address), new Display())
+            {
+                WorkerFolder = overridden,
+                PrepareFolder = folder =>
+                {
+                    if (folder.Equals(folders.Data, StringComparison.OrdinalIgnoreCase)) Directory.CreateDirectory(folder);
+                    else Drives.Protect(folder);
+                },
+                // a test puts nothing at the top of a real drive
+                LargeFolder = testData is null ? Drives.LargeFolder : (data, root) => Path.Combine(data, "drive-" + root[0]),
+            };
         }
 
         public Services Services { get; }

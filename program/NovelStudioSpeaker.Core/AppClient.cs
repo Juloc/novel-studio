@@ -70,7 +70,7 @@ public sealed class AppClient : IDisposable
         if (code is not null) body["code"] = code;
         if (setup is not null)
         {
-            static JsonObject Of(Amount a) => new() { ["done"] = a.Done, ["total"] = a.Total };
+            static JsonObject Of(Amount a) => new() { ["done"] = Math.Clamp(a.Done, 0, a.Total), ["total"] = a.Total };
             body["parts"] = new JsonObject { ["libraries"] = Of(setup.Parts.Libraries), ["install"] = Of(setup.Parts.Install), ["models"] = Of(setup.Parts.Models) };
             body["percent"] = setup.Percent;
             if (setup.Speed is not null) body["speed"] = setup.Speed;

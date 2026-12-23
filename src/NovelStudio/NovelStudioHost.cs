@@ -79,6 +79,8 @@ public static class NovelStudioHost
         Studio.ProgramRoutes.Map(app);
         // "your chapters moved on": the pages of a person ask again (ChapterNews publishes after the committed writes of the jobs and the worker)
         app.MapLiveStream("/api/live/chapters", Studio.Words.ReadPermission, caller => Studio.ChapterNews.Topic(caller.UserId));
+        // the page of the speaking program asks again when a program sends its state
+        app.MapLiveStream("/api/live/speakers", Studio.Words.WorkerPermission, _ => Studio.Speakers.Topic);
         return app;
     }
 

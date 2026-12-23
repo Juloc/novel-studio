@@ -1,6 +1,7 @@
 using Base.Core;
 using Base.Data;
 using Base.Service;
+using Base.Web;
 using Npgsql;
 
 namespace NovelStudio.Studio;
@@ -31,7 +32,7 @@ public sealed class ReadSpeakers(TimeProvider clock) : Service<None, IReadOnlyLi
 public sealed record SpeakerReport(string? Name, string? Version, string? Phase, string? Step = null, long? Done = null, long? Total = null, string? Code = null, Guid App = default);
 
 /// <summary>Keeps what the program says now. A step and the bytes count only during the setup, a code only with a problem; what does not belong to the phase is not kept.</summary>
-public sealed class PutSpeakerState(NpgsqlDataSource db, TimeProvider clock) : Service<SpeakerReport, None>
+public sealed class PutSpeakerState(NpgsqlDataSource db, TimeProvider clock, LiveHub live) : Service<SpeakerReport, None>
 {
     public override ServiceInfo Info => ServiceInfo.Door(Op.Execute);
 
@@ -52,6 +53,7 @@ public sealed class PutSpeakerState(NpgsqlDataSource db, TimeProvider clock) : S
             insert into speaking_programs (app_id, name, version, phase, step, done, total, code, seen_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             on conflict (app_id) do update set name = excluded.name, version = excluded.version, phase = excluded.phase, step = excluded.step, done = excluded.done, total = excluded.total, code = excluded.code, seen_at = excluded.seen_at
             """, c.Ct, r.App, r.Name, r.Version, r.Phase, setup ? r.Step : null, setup ? r.Done : null, setup ? r.Total : null, r.Phase == Speakers.Problem ? r.Code : null, clock.GetUtcNow());
+        live.PublishRegion(Speakers.Topic, Speakers.Region);
         return default(None);
     }
 }

@@ -9,6 +9,9 @@ public static class Speakers
     /// <summary>The one right of the app (<c>BaseAppOptions.Connect</c>): read the texts and send their sound.</summary>
     public const string Scope = "speak";
 
+    /// <summary>The live topic of the installation's programs, and the name of the region of the page that asks again.</summary>
+    public const string Topic = "speakers", Region = "speakers";
+
     public const string Setup = "setup", Ready = "ready", Working = "working", Waiting = "waiting", Problem = "problem";
 
     public static readonly string[] Phases = [Setup, Ready, Working, Waiting, Problem];

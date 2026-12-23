@@ -84,15 +84,22 @@ with the address. The app reads it from `program/NovelStudioSpeaker.exe` beside 
 - The window has the look of base (raised buttons, plates, set-in fields, the accent of the app) in five states of the approved draft:
   connect, folder, setup, speaking, and problems in the same frame. The setup shows its three steps from the start (load the program
   parts, install them, load the voices) with their amounts, the whole in percent, the speed and the time left. Speaking shows the
-  chapter, the sentence, the time left and what comes next, and the switches *pause for games* and *start with Windows*, and the folder.
+  chapter, the time left, the steps *Stimmen*, *Sätze* and *Zusammensetzen* with their counts, the sentence being spoken with who
+  speaks it, and under *Danach* what comes next, each own chapter with *Jetzt sprechen* (`POST /first`); then the switches *pause for
+  games* and *start with Windows*, and the folder. While a voice model is loaded, or main memory is short (how much is free and
+  needed), a line says so. Another person's chapter is *Ein anderes Kapitel*, without title or text, and cannot be moved.
 - Then it runs `python main.py --events` as a child in a job object, so the child never outlives it. The worker writes one JSON
   line per change: `{"state":"ready|working|waiting|offline|refused","kind":"clip|speak|mix"}`, with `"loading":true` while a voice model
   is loaded and `"free"` and `"need"` (GB of main memory) while it waits for memory; a program that does not know them ignores them. A worker that ends by itself is
   started again after 5, 30, 120 seconds; after three times in ten minutes it is a `problem`.
 - Games go first (a switch, on at the start): while a game or anything else fills the whole screen, it pauses, lets go of the graphics card within 30 seconds, and
   goes on by itself one minute after. The app sees `waiting`.
-- It lives beside the clock: open, pause, start with Windows (on after the setup, can be switched off), end. Closing the window
-  keeps it running. One instance only.
+- It lives beside the clock. The icon is the mark of the app in a ring, drawn in code at the size of the taskbar's scaling: idle an
+  empty ring, working filled by the percent, paused (by the person or for a full screen) with two bars; it is drawn again only when
+  that changes. The tooltip says chapter, sentence and percent. The menu: a head line (not clickable) with the time left as well,
+  *Öffnen*, *Pause* / *Weiter*, *Als Nächstes sprechen* with the waiting own chapters, *Mit Windows starten* (on after the setup, can
+  be switched off), *Verbindung trennen*, *Beenden*. A left click opens the window. Closing the window keeps it running. One instance only.
+- The task manager shows it as *Novel Studio Sprechprogramm* (the file description of the exe).
 - Update: at the start and every 6 hours it asks `GET /program`. Another version: fetched, size and SHA-256 checked, put in place
   while nothing is being spoken, started again. It only ever comes from the app it is connected to.
 - German and English, after Windows; light and dark, after Windows.

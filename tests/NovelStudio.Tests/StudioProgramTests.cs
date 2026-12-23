@@ -80,6 +80,39 @@ public sealed class StudioProgramTests
     }
 
     [Fact]
+    public async Task Now_shows_what_this_program_speaks_and_at_most_three_next()
+    {
+        await using var kit = await StudioKit.StartAsync(ai: new StandInAi());
+        async Task<JsonElement> Now(string? key = null) => await (await kit.DoorAsync(HttpMethod.Get, "/now", key: key)).Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await kit.DoorAsync(HttpMethod.Get, "/now", key: "")).StatusCode);
+        var other = await kit.ConnectAsync(47801, scope: "something");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await kit.DoorAsync(HttpMethod.Get, "/now", key: other.Key)).StatusCode);
+        var empty = await Now();
+        Assert.Equal((JsonValueKind.Null, 0), (empty.GetProperty("current").ValueKind, empty.GetProperty("next").GetArrayLength()));
+
+        for (var i = 1; i <= 5; i++) await kit.CreateAsync($"Der {i}. Morgen war grau.\n„Komm“, sagte Mira.\n");
+        await kit.RunJobsAsync();
+        var waiting = await Now();
+        Assert.Equal((JsonValueKind.Null, 3), (waiting.GetProperty("current").ValueKind, waiting.GetProperty("next").GetArrayLength()));
+
+        var taken = await (await kit.TakeAsync()).Content.ReadFromJsonAsync<JsonElement>();
+        var now = await Now();
+        var current = now.GetProperty("current");
+        Assert.Equal(("Die Brücke", "Kapitel 1", 0), (current.GetProperty("novel").GetString(), current.GetProperty("chapter").GetString(), current.GetProperty("done").GetInt32()));
+        Assert.True(current.GetProperty("total").GetInt32() > 0);
+        Assert.Equal(["novel", "chapter", "done", "total"], current.EnumerateObject().Select(p => p.Name));
+        Assert.All(now.GetProperty("next").EnumerateArray(), n => Assert.Equal(["novel", "chapter", "total"], n.EnumerateObject().Select(p => p.Name)));
+
+        // the task another program holds is that program's
+        var second = await kit.ConnectAsync(47802);
+        Assert.Equal(JsonValueKind.Null, (await Now(second.Key)).GetProperty("current").ValueKind);
+        // a lease that ran out is nobody's
+        await kit.SqlAsync("update worker_tasks set lease_until = now() - interval '1 minute' where lease = $1", taken.GetProperty("id").GetGuid());
+        Assert.Equal(JsonValueKind.Null, (await Now()).GetProperty("current").ValueKind);
+    }
+
+    [Fact]
     public async Task A_build_without_the_program_says_so()
     {
         await using var kit = await StudioKit.StartAsync(program: new SpeakerProgram(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))));

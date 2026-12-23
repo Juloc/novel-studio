@@ -140,7 +140,7 @@ public sealed record ChapterView(Guid Id, Guid Story, string StoryTitle, int Num
 
 /// <param name="Fresh">New in this chapter.</param>
 /// <param name="Mentions">How often the text names it.</param>
-public sealed record ChapterFigure(Guid Id, string Name, string Sex, string Age, string Role, bool Fresh, int Mentions);
+public sealed record ChapterFigure(Guid Id, string Name, string Sex, string Age, string Role, bool Fresh, int Mentions, bool ByHand);
 
 /// <summary>One chapter with its progress and what it waits for.</summary>
 [NoTool("the studio is worked by its pages")]
@@ -176,9 +176,9 @@ public sealed class ReadChapter(TimeProvider clock, SettingRules rules) : Servic
                 r.GetInt32(14), r.GetInt32(15), r.GetInt32(16), r.GetInt32(17), r.IsDBNull(18) ? null : r.GetFieldValue<DateTimeOffset>(18), r.GetBoolean(19), r.GetBoolean(20), r.GetInt32(21), r.GetBoolean(22),
                 r.GetInt32(23), r.GetInt32(24), r.GetString(25), SourceLanguage.Differs(r.GetString(26), r.GetString(25))) { Listed = r.GetBoolean(27) }, c.UserId, c.In, now, now - Lately, SourceLanguage.Sample);
         var figures = batch.Add("""
-            select f.id, f.name, f.sex, f.age, f.role, x.fresh, x.mentions from chapter_figures x join figures f on f.id = x.figure_id join chapters c on c.id = x.chapter_id join stories s on s.id = c.story_id
+            select f.id, f.name, f.sex, f.age, f.role, x.fresh, x.mentions, f.by_hand from chapter_figures x join figures f on f.id = x.figure_id join chapters c on c.id = x.chapter_id join stories s on s.id = c.story_id
             where c.id = $1 and s.user_id = $2 order by f.number
-            """, static r => new ChapterFigure(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(5), r.GetInt32(6)), c.In, c.UserId);
+            """, static r => new ChapterFigure(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(5), r.GetInt32(6), r.GetBoolean(7)), c.In, c.UserId);
         var own = batch.AddPerson(c.UserId);
         await batch.RunAsync(c.Ct);
         if (found.Items.Count != 1) return Error.NotFound();

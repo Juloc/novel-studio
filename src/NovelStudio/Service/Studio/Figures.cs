@@ -42,7 +42,7 @@ public sealed class AddFigure : Service<NewFigure, Guid>
         if (figures.Any(f => f.Aliases.Prepend(f.Name).Contains(name, StringComparer.OrdinalIgnoreCase))) return FigureWords.Taken;
         if (c.In.Chapter is { } at && (await c.Tx.QueryAsync("select 1 from chapters where id = $1 and story_id = $2", static r => 1, c.Ct, at, c.In.Story)).Count == 0) return Error.NotFound();
         var id = Ids.New();
-        await c.Tx.ExecAsync("insert into figures (id, story_id, number, name, sex, age, voice) values ($1, $2, $3, $4, $5, $6, $7)", c.Ct,
+        await c.Tx.ExecAsync("insert into figures (id, story_id, number, name, sex, age, voice, by_hand) values ($1, $2, $3, $4, $5, $6, $7, true)", c.Ct,
             id, c.In.Story, figures.Max(f => f.Number) + 1, name, c.In.Sex, c.In.Age, Voices.Describe(c.In.Sex, c.In.Age, "", found[0]));
         await c.Tx.ExecAsync("delete from removed_names where story_id = $1 and lower(name) = lower($2)", c.Ct, c.In.Story, name);
         if (c.In.Chapter is { } chapter)

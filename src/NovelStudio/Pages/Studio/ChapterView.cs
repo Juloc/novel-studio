@@ -21,7 +21,7 @@ internal static class Progress
         if (!Show.Running(chapter.State)) return new JobPanel(new JobProgress("done", null, 0, 0, null), here, here);
         var parts = new List<IComponent> { new JobPanel(Steps(chapter.Way, now), here) { Live = false } };
         if (Waiting(chapter, now) is { } waiting) parts.Add(waiting);
-        return new El(Tag.Div, [.. parts]).Class("stack");
+        return new El(Tag.Div, [.. parts]).Class(chapter.State == Words.Checking ? "stack checking" : "stack");
     }
 
     /// <summary>The whole percent of the way that is done, for the bar in the list: the same number the page of the chapter shows.</summary>
@@ -30,7 +30,9 @@ internal static class Progress
     private static StepJobView Steps(ChapterWay way, DateTimeOffset now)
     {
         (string Key, double Weight, string State)[] steps = way.ToTranslate > 0 ? [("translating", TranslatingWeight, Words.Translating), .. Way] : Way;
-        var view = new StepJobView(steps.Select(s => new JobStepDef(s.Key, s.Weight)));
+        var defs = steps.Select(s => new JobStepDef(s.Key, s.Weight));
+        if (way.State == Words.Checking) defs = defs.Append(new JobStepDef("you", 1e-9));
+        var view = new StepJobView(defs);
         var seq = 0L;
         foreach (var step in steps)
         {
@@ -50,7 +52,12 @@ internal static class Progress
             }
             view.Apply(new JobEvent(++seq, now, "step", step.Key, "done"));
             // while it waits for the person nothing runs: the figures are done, the speakers are not started
-            if (way.State == Words.Checking && step.State == Words.Figures) break;
+            if (way.State == Words.Checking && step.State == Words.Figures)
+            {
+                // the panel takes its heading from the step that runs: one without weight that only says whose turn it is (its row is hidden, ChapterPage.css)
+                view.Apply(new JobEvent(++seq, now, "step", "you", "running"));
+                break;
+            }
         }
         return view;
     }

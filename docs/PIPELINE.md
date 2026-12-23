@@ -52,6 +52,7 @@ At the end of the figures step code lists the chapter's figures (`chapter_figure
 The page of the chapter shows them from then on, also while it runs and when it is done: name, "new", sex, age, role, the count, and "change" (name, sex, age, "is the same figure as", "is no figure"), and "a figure is missing".
 
 **The wait:** with new figures and the person's switch "wait at new figures" on (a setting of the person, `figures_wait`, on by default) the chapter stands at `checking` ("waiting for you") until "fine, go on" (`ConfirmFigures`); the bell says so once.
+A figure added by hand says "added by you" in place of a role. A chapter from before this step gets its list once at the start (nothing new, never waits).
 Without new figures, without the AI or with the switch off it goes on by itself. Switching it off on a waiting chapter lets that chapter go on. A chapter from before this step never waits (`may_wait`).
 The AI order of the figures is finished before the wait, so that no order stays open while a person thinks; the labels get an order of their own.
 

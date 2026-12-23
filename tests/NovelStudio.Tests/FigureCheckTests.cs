@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.DependencyInjection;
 using NovelStudio.Studio;
 
 namespace NovelStudio.Tests;
@@ -192,6 +193,30 @@ public sealed partial class FigureCheckTests
         var story = (await kit.ReadAsync(chapter)).Story;
         Assert.True((await kit.AsAsync(kit.Owner.Token, kit.Service<AddFigure>(), new NewFigure(story, "Mira", "female", "adult", chapter))).Ok);
         Assert.Equal(0L, await kit.SqlAsync<long>("select count(*) from removed_names where name = 'Mira'"));
+    }
+
+    [Fact]
+    public async Task A_chapter_from_before_gets_its_card_without_waiting()
+    {
+        await using var kit = await StudioKit.StartAsync(new StandInAi(), wait: true);
+        var chapter = await kit.CreateAsync();
+        await kit.RunJobsAsync();
+        Assert.True((await kit.AsAsync(kit.Owner.Token, kit.Service<ConfirmFigures>(), chapter)).Ok);
+        await kit.RunJobsAsync();
+        await kit.WorkAsync();
+        // as the update finds it: figures and sentences are there, no list
+        await kit.SqlAsync("delete from chapter_figures");
+        await kit.SqlAsync("update chapters set figures_listed = false, may_wait = false where id = $1", chapter);
+        Assert.False((await kit.ReadAsync(chapter)).Listed);
+
+        await ActivatorUtilities.CreateInstance<StudioSweep>(kit.App.App.Services).ListOldAsync(TestContext.Current.CancellationToken);
+
+        var view = await kit.ReadAsync(chapter);
+        Assert.Equal((Words.Done, true), (view.State, view.Listed));
+        Assert.Equal([("Mira", false, 1), ("Kael", false, 1)], view.Figures.Select(f => (f.Name, f.Fresh, f.Mentions)));
+
+        Assert.True((await kit.AsAsync(kit.Owner.Token, kit.Service<AddFigure>(), new NewFigure(view.Story, "Joris", "male", "adult", chapter))).Ok);
+        Assert.Contains("von dir angelegt", await HtmlAsync(kit, "/chapters/" + chapter, kit.Owner.Token));
     }
 
     [Fact]

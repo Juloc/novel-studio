@@ -6,6 +6,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 - A chapter shows the figures that were found in it, with how often each is named. You can change them, put two together, take one out or add one that is missing.
 - A chapter with new figures waits for "Fine, go on" before the speakers are looked for. A switch turns the waiting off; the bell tells you when a chapter waits.
+- Chapters made before show their figures too.
 - The role of a figure is written in the story's language.
 
 ## 0.1.0-dev.6

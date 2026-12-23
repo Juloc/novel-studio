@@ -18,8 +18,10 @@ internal static class FigureCheck
                 h.Text(" · ");
                 h.T("age." + f.Age);
                 if (f.Role.Length > 0) { h.Text(" · "); h.Text(f.Role); }
+                else if (f.ByHand) { h.Text(" · "); h.T("figures.by_hand"); }
                 h.Text(" · ");
-                h.Plural("figures.mentions", f.Mentions);
+                if (f.Mentions == 0) h.T("figures.unnamed");
+                else h.Plural("figures.mentions", f.Mentions);
             });
             IComponent[] end = canWrite ? [new RowEnd(new LinkButton(here + "/figures/" + f.Id, "figures.change", ButtonKind.Tonal) { IconName = Ic.Edit, Dialog = true })] : [];
             return new ListRow(new Lead(Ic.User), name, sub, end) { Id = "figure-" + f.Id.ToString("N") };

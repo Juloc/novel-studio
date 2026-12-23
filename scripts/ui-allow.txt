@@ -4,6 +4,6 @@ css	src/NovelStudio/Pages/Studio/ChapterPage.css	#figures .row-end .btn
 css	src/NovelStudio/Pages/Studio/ChapterPage.css	#figures .row.wrap
 css	src/NovelStudio/Pages/Studio/ChapterPage.css	#figures .row.wrap .g
 css	src/NovelStudio/Pages/Studio/ChapterPage.css	.checking .job li[data-step="you"], .checking .job > p.muted
-css	src/NovelStudio/Pages/Studio/ChapterPage.css	.live-region #figures
+css	src/NovelStudio/Pages/Studio/ChapterPage.css	.live-region #figures:has(> .card-head:first-child)
 css	src/NovelStudio/Pages/Studio/ChapterPage.css	@media (max-width: 520px)
 class	src/NovelStudio/Pages/Studio/ChapterView.cs	checking

@@ -28,13 +28,30 @@ public static class FolderMove
                     ct.ThrowIfCancellationRequested();
                     var target = Path.Combine(to, part);
                     if (Directory.Exists(target)) Directory.Delete(target, true);
-                    Directory.Move(Path.Combine(from, part), target);
+                    await RenameAsync(Path.Combine(from, part), target, ct);
                 }
             else await CopyAsync(from, to, progress, ct);
             (settings.Large, settings.MadeFolder, settings.MoveDone) = (to, made, true);
             settings.Save(file);
         }
         finally { Recover(settings, file); }
+    }
+
+    // a program that was just ended (or a virus scanner) can hold its folder for a few seconds
+    private static async Task RenameAsync(string source, string target, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Directory.Move(source, target);
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 20)
+            {
+                await Task.Delay(500, ct);
+            }
+        }
     }
 
     /// <summary>Ends a move that was broken off. While the old folder cannot be reached, nothing is done and the plan stays.</summary>
@@ -44,7 +61,12 @@ public static class FolderMove
         if (settings.MoveDone)
         {
             // never the folder that is in use
-            if (!string.Equals(from, settings.Large, StringComparison.OrdinalIgnoreCase)) FolderRules.Remove(from);
+            try
+            {
+                if (!string.Equals(from, settings.Large, StringComparison.OrdinalIgnoreCase)) FolderRules.Remove(from);
+            }
+            // the move itself is done: what still holds the old folder is cleared away at a later start
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
         }
         else
         {

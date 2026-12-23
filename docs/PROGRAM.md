@@ -72,7 +72,8 @@ with the address. The app reads it from `program/NovelStudioSpeaker.exe` beside 
   `models` and `cache` in it, nothing else.
 - *Move* puts the large part into another folder: the worker ends, everything is moved (between drives: copied, checked, then the old
   one deleted) and the worker starts again. Broken off, the old folder is still whole and stays in use: what is planned is
-  written into `settings.json` first, and the next start puts the old folder back together.
+  written into `settings.json` first, and the next start puts the old folder back together. A folder that is held for a
+  moment is tried again; an old folder that cannot be removed yet does not count as a failed move, it goes at a later start.
 - Setup, each step can be stopped and goes on where it was: check (NVIDIA card with 8 GB or more, 25 GB free) → Python 3.12
   (the embeddable package of python.org, SHA-256 fixed in the program) → libraries (`worker/requirements.lock`, every file with
   its hash, `--require-hashes`) → models (`worker/fetch.py`, revisions fixed). The models are loaded while the libraries are being

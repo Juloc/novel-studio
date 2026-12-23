@@ -128,7 +128,13 @@ public sealed class FolderRules(Func<string, (bool Fixed, long Free, long Size)?
         foreach (var part in Parts.Select(p => Path.Combine(folder, p)))
             if (Directory.Exists(part)) Directory.Delete(part, true);
         File.Delete(Path.Combine(folder, MarkerName));
-        if (made && Empty(folder)) Directory.Delete(folder);
+        if (!made || !Empty(folder)) return;
+        try { Directory.Delete(folder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            File.WriteAllText(Path.Combine(folder, MarkerName), "made");       // so a later try knows it may go
+            throw;
+        }
     }
 
     /// <summary>

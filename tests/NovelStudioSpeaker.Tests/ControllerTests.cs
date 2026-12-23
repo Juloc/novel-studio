@@ -1,0 +1,152 @@
+using System.IO.Compression;
+
+namespace NovelStudio.Speaker.Tests;
+
+/// <summary>The whole way without a window: connect, setup, the worker's events, pause, a key that is taken back.</summary>
+public class ControllerTests : IDisposable
+{
+    private readonly Temp _temp = new();
+    private readonly HttpClient _http = Downloader.Client();
+    private readonly HttpClient _browser = new();
+    private readonly FakeServer _app;
+    private readonly List<ViewKind> _seen = [];
+    private readonly TaskCompletionSource _worker = new();
+    private Action<string>? _say;
+    private Command? _workerCommand;
+    private int _state = 204;
+    private bool _autostart, _missing;
+
+    public ControllerTests()
+    {
+        var python = Zip("python.exe");
+        _app = new FakeServer(a => a.Path switch
+        {
+            "/api/connect/token" => Answer.Json("""{"key":"cak_thekeythekeythekey"}"""),
+            "/api/connect/me" => new Answer(204),
+            "/api/worker/v1/state" => new Answer(_state),
+            "/python.zip" or "/pip.whl" => _missing ? new Answer(404) : new Answer(200, python),
+            _ => new Answer(404),
+        });
+    }
+
+    public void Dispose()
+    {
+        _app.Dispose();
+        _http.Dispose();
+        _browser.Dispose();
+        _temp.Dispose();
+    }
+
+    private static byte[] Zip(string name)
+    {
+        using var into = new MemoryStream();
+        using (var zip = new ZipArchive(into, ZipArchiveMode.Create, true)) zip.CreateEntry(name);
+        return into.ToArray();
+    }
+
+    private Controller Make()
+    {
+        var python = Zip("python.exe");
+        var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(python));
+        var processes = new FakeProcesses(async (command, line, ct) =>
+        {
+            if (!command.Arguments.Contains("--events")) return 0;
+            _workerCommand = command;
+            _say = line;
+            line("{\"state\":\"ready\"}");
+            _worker.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        });
+        // the files of the embedded lock are not fetched: the step counts as done
+        var done = new Setup(_temp.Folders, WorkerFiles.Write(_temp.Folders, "1.0"), new FakeMachine(), processes, new Downloader(_http), Sources.Public, new Log(_temp.Path));
+        Assert.False(done.Done);
+        var services = new Services(new Scrambled(), new FakeMachine(), processes, new Downloader(_http, (_, _) => Task.CompletedTask),
+            new Sources(new(_app.Url + "/python.zip", python.Length, sha), new(_app.Url + "/pip.whl", python.Length, sha)),
+            url => { if (url.Contains("/settings/worker/connect", StringComparison.Ordinal)) _ = AllowAsync(url); },
+            on => _autostart = on, address => new AppClient(address));
+        var controller = new Controller(_temp.Folders, services, new Texts(true), new Log(_temp.Folders.Logs), "My PC!", "1.0", Path.Combine(_temp.Path, "none.exe"));
+        controller.Changed += v => { lock (_seen) _seen.Add(v.Kind); };
+        return controller;
+    }
+
+    private async Task AllowAsync(string url)
+    {
+        var query = new Uri(url).Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]));
+        await _browser.GetAsync($"{query["return"]}?code=abc&state={query["state"]}&iss={Uri.EscapeDataString(_app.Url)}");
+    }
+
+    private void SkipDownloads()
+    {
+        var workers = WorkerFiles.Write(_temp.Folders, "1.0");
+        Directory.CreateDirectory(_temp.Folders.Python);
+        File.WriteAllText(Path.Combine(_temp.Folders.Python, "python.exe"), "");
+        var python = Zip("python.exe");
+        var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(python));
+        File.WriteAllText(Path.Combine(_temp.Folders.Python, ".python"), sha + sha);
+        static string Print(string file) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+        File.WriteAllText(Path.Combine(_temp.Folders.Python, ".libraries"), Print(Path.Combine(workers, "requirements.lock")));
+        Directory.CreateDirectory(_temp.Folders.Models);
+        File.WriteAllText(Path.Combine(_temp.Folders.Models, ".fetched"), Print(Path.Combine(workers, "fetch.py")));
+    }
+
+    [Fact]
+    public async Task From_the_address_to_speaking_pause_and_disconnect()
+    {
+        var controller = Make();
+        SkipDownloads();
+        controller.Start();
+        Assert.Equal(ViewKind.Address, controller.Current.Kind);
+        controller.Press("http://studio.example.com");
+        Assert.Equal(ViewKind.Address, controller.Current.Kind);
+        controller.Press(_app.Url);
+        Assert.Equal(ViewKind.Start, controller.Current.Kind);
+        controller.Press();
+        await _worker.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await Wait.For(() => controller.Current.Kind == ViewKind.Ready);
+        Assert.True(_autostart);
+        Assert.Equal("cak_thekeythekeythekey", _workerCommand!.Environment["NOVEL_STUDIO_KEY"]);
+        Assert.DoesNotContain(_workerCommand.Arguments, a => a.Contains("cak_", StringComparison.Ordinal));
+        Assert.Contains("mypc", _workerCommand.Arguments);
+        _say!("{\"state\":\"working\",\"kind\":\"clip\"}");
+        Assert.Equal(ViewKind.Speaking, controller.Current.Kind);
+        controller.Press();
+        Assert.Equal(ViewKind.Paused, controller.Current.Kind);
+        Assert.True(Settings.Load(_temp.Folders.SettingsFile).Paused);
+        await controller.DisconnectAsync();
+        Assert.Equal(ViewKind.Start, controller.Current.Kind);
+        Assert.False(controller.Connected);
+        Assert.Contains(_app.Asked, a => a.Method == "DELETE" && a.Path == "/api/connect/me");
+        Assert.DoesNotContain("cak_", File.ReadAllText(Path.Combine(_temp.Folders.Logs, "speaker.log")));
+    }
+
+    [Fact]
+    public async Task A_setup_that_fails_is_reported_and_a_401_asks_to_connect_again()
+    {
+        var controller = Make();
+        controller.UseAddress(_app.Url);
+        var client = new KeyStore(_temp.Folders.KeyFile, new Scrambled());
+        client.Write("cak_thekeythekeythekey");
+        _state = 401;
+        controller.Start();
+        await Wait.For(() => controller.Current.Kind == ViewKind.Start);
+        Assert.Contains("neu", controller.Current.Sentence, StringComparison.Ordinal);
+        Assert.False(controller.Connected);
+        await controller.StopAsync();
+        Assert.Single(_app.Asked, a => a.Path == "/api/worker/v1/state");
+    }
+
+    [Fact]
+    public async Task A_problem_of_the_setup_is_shown_and_told()
+    {
+        var controller = Make();
+        controller.UseAddress(_app.Url);
+        new KeyStore(_temp.Folders.KeyFile, new Scrambled()).Write("cak_thekeythekeythekey");
+        // nothing is there to download
+        _missing = true;
+        controller.Start();
+        await Wait.For(() => controller.Current.Kind == ViewKind.Problem);
+        await Wait.For(() => _app.Asked.Any(a => a.Path == "/api/worker/v1/state" && a.Body.Contains("download_failed", StringComparison.Ordinal)));
+        await controller.StopAsync();
+    }
+}

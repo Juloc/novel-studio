@@ -32,6 +32,8 @@ public static partial class Address
         if (u.Scheme != "https" && !(u.Scheme == "http" && IsLoopback(u.Host))) return null;
         if (u.AbsolutePath != "/" || u.Host.EndsWith('.')) return null;
         var host = u.HostNameType == UriHostNameType.IPv6 ? "[" + u.IdnHost.Trim('[', ']') + "]" : u.IdnHost;
+        // .NET reads "12345" or "0x7f.1" as an IPv4 address: only one that is written as it is meant
+        if (u.HostNameType == UriHostNameType.IPv4 && !text.Contains("://" + host, StringComparison.OrdinalIgnoreCase)) return null;
         if (u.HostNameType == UriHostNameType.Dns && host.All(c => char.IsAsciiDigit(c) || c == '.')) return null;
         return $"{u.Scheme}://{host}{(u.IsDefaultPort ? "" : ":" + u.Port)}".ToLowerInvariant();
     }

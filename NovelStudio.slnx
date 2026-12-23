@@ -7,6 +7,7 @@
     <Project Path="src/NovelStudio/NovelStudio.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/NovelStudioSpeaker.Tests/NovelStudioSpeaker.Tests.csproj" />
     <Project Path="tests/NovelStudio.Tests/NovelStudio.Tests.csproj" />
   </Folder>
   <Folder Name="/base/">

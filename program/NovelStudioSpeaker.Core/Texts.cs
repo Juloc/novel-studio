@@ -84,8 +84,8 @@ public sealed class Texts(bool german)
     public string UninstallQuestion => T("Das Sprechprogramm und alles, was es geladen hat, wird entfernt. Fortfahren?", "The speaking program and everything it loaded will be removed. Continue?");
     public string UninstallDone => T("Das Sprechprogramm ist entfernt.", "The speaking program has been removed.");
 
-    public string PageConnected => T("Verbunden. Du kannst dieses Fenster schließen.", "Connected. You can close this window.");
-    public string PageDenied => T("Nicht verbunden. Du kannst dieses Fenster schließen.", "Not connected. You can close this window.");
+    public string PageFailedHeading => T("Nicht verbunden", "Not connected");
+    public string PageBack => T("Zurück zu Novel Studio", "Back to Novel Studio");
     public string PageFailed => T("Das Verbinden hat nicht geklappt. Starte es im Sprechprogramm noch einmal.", "Connecting did not work. Start it again in the speaking program.");
     public string PageNotHere => T("Hier gibt es nichts.", "Nothing here.");
 

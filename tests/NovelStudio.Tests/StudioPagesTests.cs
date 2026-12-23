@@ -267,6 +267,26 @@ public sealed partial class StudioPagesTests
     }
 
     [Fact]
+    public async Task The_way_back_from_the_program_does_not_end_at_the_sign_in()
+    {
+        await using var kit = await StudioKit.StartAsync();
+        // the browser came from the program's own address: it holds back the strict cookie
+        HttpRequestMessage Visit(string url)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.Add("Sec-Fetch-Site", "cross-site");
+            return request;
+        }
+        var first = await kit.App.Client.SendAsync(Visit("/settings/worker"));
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Contains("/settings/worker?", await first.Content.ReadAsStringAsync());
+        // a second time without a cookie there really is no session
+        var second = await kit.App.Client.SendAsync(Visit("/settings/worker?" + Base.Ui.PageAttribute.BounceMark + "=1"));
+        Assert.Equal(HttpStatusCode.SeeOther, second.StatusCode);
+        Assert.StartsWith("/sign-in", second.Headers.Location!.ToString());
+    }
+
+    [Fact]
     public async Task A_build_without_the_program_says_so_on_the_page()
     {
         await using var kit = await StudioKit.StartAsync(program: new SpeakerProgram(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))));

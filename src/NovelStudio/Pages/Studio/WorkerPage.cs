@@ -8,8 +8,9 @@ namespace NovelStudio.Studio;
 /// <summary>
 /// The administrator's "Sprechprogramm": the download of the program for the PC (while none is connected, with the three steps), then each connected program with what it says now (the same setup numbers as in its
 /// window, or the chapter it speaks), and whether large AI jobs are allowed, since base has no field for that setting.
+/// The program sends the browser here from its own address after *Allow*, another site to the browser, which withholds the <c>SameSite=Strict</c> cookie: base bounces such a visit once, so the person stays signed in.
 /// </summary>
-[Page("/settings/worker", Words.WorkerPermission, MaxBody = 4096)]
+[Page("/settings/worker", Words.WorkerPermission, MaxBody = 4096, BounceCrossSite = true)]
 public sealed class WorkerPage(ReadSpeakers read, ReadInstallationSettings readSettings, SaveInstallationSettings save, SpeakerProgram program) : Page
 {
     private const string Here = "/settings/worker";

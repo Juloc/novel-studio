@@ -15,6 +15,7 @@ No key, no command, no address to type.
 
 *Settings → Speaking program* shows each connected PC as it is now, without reloading: in the setup the percent, speed, time left and the three steps with their amounts; ready, the way to put in a chapter; while it speaks,
 the chapter and how many sentences are spoken (another person's chapter is not named); a problem in words. *Disconnect PC* is base's revoke. Then the download is a quiet line below.
+The program's 303 reaches this page from `http://127.0.0.1`, another site to the browser, which holds back the strict session cookie: the page is bounced once by base (`BounceCrossSite`), so a signed-in person sees it and no sign-in form.
 
 ## Connect
 

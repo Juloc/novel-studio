@@ -61,14 +61,20 @@ with the address. The app reads it from `program/NovelStudioSpeaker.exe` beside 
   `<drive>:\Novel Studio Stimmen` on the fixed drive with the most free space. A chosen folder that is empty or already ours is used
   itself; in any other one the program makes `Novel Studio Stimmen` inside, so it never changes the rights of, or deletes, a folder with
   other people's files. Only this Windows user (and the system and administrators) may change the folder. Refused with a reason: too
-  little room, not a fixed local drive, a folder of Windows or of installed programs, a path too long for the libraries.
+  little room, not a fixed local drive, a folder of Windows or of installed programs, a path too long for the libraries (more
+  than 100 characters). The person's own places (profile, desktop, documents, downloads, pictures, music, videos) and the top of a
+  drive are never used themselves, even when empty. A folder is ours when it holds `novel-studio-speaker.folder` (the file also says
+  whether the program made it; only then it is deleted when empty), or when an older version chose it. Uninstall removes `python`,
+  `models` and `cache` in it, nothing else.
 - *Move* puts the large part into another folder: the worker ends, everything is moved (between drives: copied, checked, then the old
-  one deleted) and the worker starts again. Broken off, the old folder is still whole and stays in use.
+  one deleted) and the worker starts again. Broken off, the old folder is still whole and stays in use: what is planned is
+  written into `settings.json` first, and the next start puts the old folder back together.
 - Setup, each step can be stopped and goes on where it was: check (NVIDIA card with 8 GB or more, 25 GB free) → Python 3.12
   (the embeddable package of python.org, SHA-256 fixed in the program) → libraries (`worker/requirements.lock`, every file with
   its hash, `--require-hashes`) → models (`worker/fetch.py`, revisions fixed). The models are loaded while the libraries are being
   installed. Large files come over up to 4 connections at once (one alone was measured between 3 and 53 MB/s, four at about 70), each
-  part is kept across a break, and the SHA-256 of the whole file is checked at the end.
+  part is kept across a break (`<file>.part`, and `<file>.part.map` for a file loaded in ranges), and the SHA-256 of the whole file
+  is checked at the end. pip runs with `--no-compile`. In the percent the install counts like 1.5 GB of loading.
 - The window has the look of base (raised buttons, plates, set-in fields, the accent of the app) in five states of the approved draft:
   connect, folder, setup, speaking, and problems in the same frame. The setup shows its three steps from the start (load the program
   parts, install them, load the voices) with their amounts, the whole in percent, the speed and the time left. Speaking shows the

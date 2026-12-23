@@ -7,3 +7,5 @@ What went wrong in this app, so it happens once (DOC-06). Three lines each: what
 **2026-12-22, the speaking program used up the main memory of the PC.** It looked at the free memory only before the first load and not at what the load needs. Now: it knows what each model needs, keeps a reserve and waits or lets go before the reserve is touched.
 
 **2026-12-23, the speaking program could not load a voice without the internet.** A check of the model library asked the hub by itself; the lab was always online, so nobody saw it. Loading from a folder instead would have changed how the text is read, and so the voices, without an error. Now: the check is off (`worker/models.py`), and a new version of the model libraries is tried offline with a real sentence, and its tokens compared with the ones before.
+
+**2026-12-23, the pictures at 150 and 200 % showed a broken window that was not broken.** Avalonia's `RenderTargetBitmap` with another resolution draws what lies in a border with a shadow at the wrong place. Now: the picture run tells the real window that its screen changed (`WM_DPICHANGED`) and takes a picture of what Windows shows.

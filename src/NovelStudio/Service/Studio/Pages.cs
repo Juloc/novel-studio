@@ -58,8 +58,10 @@ public sealed class RetryChapter(Jobs jobs) : Service<Guid, None>
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
-        var found = await c.Tx.QueryAsync("select c.state, c.labelled, c.story_id from chapters c join stories s on s.id = c.story_id where c.id = $1 and s.user_id = $2 for update of c",
-            static r => (State: r.GetString(0), Labelled: r.GetBoolean(1), Story: r.GetGuid(2)), c.Ct, c.In, c.UserId);
+        var found = await c.Tx.QueryAsync("""
+            select c.state, c.labelled, c.story_id, case when c.source is null then left(c.body, $3) else '' end, s.language from chapters c join stories s on s.id = c.story_id
+            where c.id = $1 and s.user_id = $2 for update of c
+            """, static r => (State: r.GetString(0), Labelled: r.GetBoolean(1), Story: r.GetGuid(2), Sample: r.GetString(3), Language: r.GetString(4)), c.Ct, c.In, c.UserId, SourceLanguage.Sample);
         if (found.Count == 0) return Error.NotFound();
         var chapter = found[0];
         if (chapter.State != Words.Failed) return default(None);
@@ -69,8 +71,11 @@ public sealed class RetryChapter(Jobs jobs) : Service<Guid, None>
         else
         {
             await c.Tx.ExecAsync("delete from pieces where chapter_id = $1", c.Ct, c.In);
-            await c.Tx.ExecAsync("update chapters set state = 'splitting', ai = 'pending', ai_note = null, order_id = null, figures_done = false where id = $1", c.Ct, c.In);
-            await jobs.QueueAsync(c.Tx, SplitJob.Name, c.In.ToString("N"), ct: c.Ct);
+            // a text that is still foreign is translated first; finished lines are kept
+            var foreign = SourceLanguage.Differs(chapter.Sample, chapter.Language);
+            if (foreign) await TranslateChapter.CountLinesAsync(c.Tx, c.In, c.Ct);
+            await c.Tx.ExecAsync("update chapters set state = $2, ai = 'pending', ai_note = null, order_id = null, figures_done = false where id = $1", c.Ct, c.In, foreign ? Words.Translating : Words.Splitting);
+            await jobs.QueueAsync(c.Tx, foreign ? TranslateJob.Name : SplitJob.Name, c.In.ToString("N"), ct: c.Ct);
         }
         return default(None);
     }

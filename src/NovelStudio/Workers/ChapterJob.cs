@@ -17,6 +17,9 @@ public abstract class ChapterJob(NpgsqlDataSource db, IChapterAi ai, ChapterNews
     protected NpgsqlDataSource Db => db;
     protected IChapterAi Ai => ai;
 
+    /// <summary>The pages of the person ask again.</summary>
+    protected Task TellAsync(Guid story, CancellationToken ct) => news.TellAsync(story, ct);
+
     protected sealed record Chapter(Guid Id, Guid Story, Guid Person, string Body, string Ai, Guid? Order, bool FiguresDone, bool Labelled, string Language);
 
     public async Task RunAsync(JobContext job, CancellationToken ct)

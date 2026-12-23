@@ -20,6 +20,7 @@
 - 2026-12-22: A sentence is changed on a page of its own, not in the list. *Why:* on a phone a dialog with player and fields is easier than controls in every row.
 - 2026-12-22: Large AI jobs are switched on on the page "Speaking program" (1000 calls per order). *Why:* a chapter is one order, and base has no field for the setting.
 - 2026-12-22: The new chapter page asks for the text first; story and title are folded below. *Why:* the text is the only thing needed.
+- 2026-12-23: A chapter in another language than its story's is translated first, line by line, and everything after works on the translation; without the AI it fails. *Why:* a foreign text read with the voices of the story is useless, and kept lines let a run go on without asking twice.
 - 2026-12-23: The prototype is not part of the repository any more. *Why:* its help text and defaults name figures of a published novel, and the app shares no code with it.
 - 2026-12-23: The app goes into the store (`store/install.json`) and uses the shared database there; GitHub builds the image from a version tag (`release.yml`). *Why:* an install from the store connects sign-in and AI by itself.
 - 2026-12-23: The repository is public and starts with a history of its own. *Why:* the store reads public repositories, and the older history holds the prototype with names from a published novel.

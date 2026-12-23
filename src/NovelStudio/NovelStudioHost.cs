@@ -84,7 +84,7 @@ public static class NovelStudioHost
         return app;
     }
 
-    // from a chapter to an audio play: the files, the AI (a test may have put a stand-in there already), the three jobs and the sweep of the files
+    // from a chapter to an audio play: the files, the AI (a test may have put a stand-in there already), the four jobs and the sweep of the files
     private static void AddStudio(IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton(new Studio.StudioFiles(Path.Combine(configuration["BASE_DATA"] ?? "data", "novel")));
@@ -92,6 +92,7 @@ public static class NovelStudioHost
         // the program on the PC that the image carries beside the app (docs/PROGRAM.md); a build without it has none
         services.TryAddSingleton(new Studio.SpeakerProgram(Path.Combine(AppContext.BaseDirectory, "program", "NovelStudioSpeaker.exe")));
         services.AddAiPurposes(Studio.ChapterAi.Purposes);
+        services.AddSingleton<IJobHandler, Studio.TranslateJob>();
         services.AddSingleton<IJobHandler, Studio.SplitJob>();
         services.AddSingleton<IJobHandler, Studio.FiguresJob>();
         services.AddSingleton<IJobHandler, Studio.LabelJob>();

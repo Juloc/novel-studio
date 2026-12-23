@@ -61,13 +61,17 @@ public sealed class CreateChapter(Jobs jobs) : Service<NewChapter, Guid>
             if (found.Count == 0) return Error.NotFound();
             language = found[0];
         }
+        // what did not come from the person may be translated with the text
+        var (titleFromText, storyFromText) = (title.Length == 0, c.In.Story is null && string.IsNullOrWhiteSpace(c.In.StoryTitle));
+        var foreign = SourceLanguage.Differs(text, language);
         if (title.Length == 0) title = heading ?? "";
         var id = Ids.New();
         await c.Tx.ExecAsync("""
-            insert into chapters (id, story_id, number, title, body)
-            select $1, $2, coalesce(max(number), 0) + 1, case when $3 = '' then $5 || ' ' || (coalesce(max(number), 0) + 1) else $3 end, $4 from chapters where story_id = $2
-            """, c.Ct, id, story, title, text, language == "en" ? "Chapter" : "Kapitel");
-        await jobs.QueueAsync(c.Tx, SplitJob.Name, id.ToString("N"), ct: c.Ct);
+            insert into chapters (id, story_id, number, title, body, state, source_lines, title_from_text, story_from_text)
+            select $1, $2, coalesce(max(number), 0) + 1, case when $3 = '' then $5 || ' ' || (coalesce(max(number), 0) + 1) else $3 end, $4, $6, $7, $8, $9 from chapters where story_id = $2
+            """, c.Ct, id, story, title, text, language == "en" ? "Chapter" : "Kapitel",
+            foreign ? Words.Translating : Words.Splitting, foreign ? TranslateJob.Lines(text).Count : 0, titleFromText, storyFromText);
+        await jobs.QueueAsync(c.Tx, foreign ? TranslateJob.Name : SplitJob.Name, id.ToString("N"), ct: c.Ct);
         return id;
     }
 }
@@ -79,7 +83,8 @@ public sealed record ChaptersQuery(Guid? After = null, int Limit = PageRequest.D
 public sealed record ChapterHead(Guid Id, Guid Story, string StoryTitle, int Number, string Title, string State, double? Seconds, ChapterWay Way);
 
 /// <summary>The numbers the progress of a running chapter is counted from (see <see cref="ChapterView"/> for each).</summary>
-public readonly record struct ChapterWay(string State, string Ai, int Pieces, int Sounds, int Spoken, int Asked, int Voices, int Voiced);
+/// <remarks><c>ToTranslate</c> is the number of lines of a chapter that is or was translated (else 0) and <c>Translated</c> how many of them are done.</remarks>
+public readonly record struct ChapterWay(string State, string Ai, int Pieces, int Sounds, int Spoken, int Asked, int Voices, int Voiced, int ToTranslate, int Translated);
 
 /// <summary>The person's chapters, newest first, one bounded page.</summary>
 [NoTool("the studio is worked by its pages")]
@@ -88,8 +93,9 @@ public sealed class ReadChapters : Service<ChaptersQuery, IReadOnlyList<ChapterH
     public override ServiceInfo Info => new(Op.Read, Words.ReadPermission);
 
     protected override async ValueTask<Result<IReadOnlyList<ChapterHead>>> Run(Call<ChaptersQuery> c) => await c.Sql.QueryAsync("""
-        select c.id, c.story_id, c.story_title, c.number, c.title, c.state, c.ai, p.seconds, n.pieces, n.sounds, n.spoken, n.asked, n.voices, n.voiced
-        from (select q.id, q.story_id, s.title as story_title, q.number, q.title, q.state, q.ai, q.play_id from chapters q join stories s on s.id = q.story_id
+        select c.id, c.story_id, c.story_title, c.number, c.title, c.state, c.ai, p.seconds, n.pieces, n.sounds, n.spoken, n.asked, n.voices, n.voiced,
+          c.source_lines, (select count(*)::int from jsonb_object_keys(c.translated))
+        from (select q.id, q.story_id, s.title as story_title, q.number, q.title, q.state, q.ai, q.play_id, q.source_lines, q.translated from chapters q join stories s on s.id = q.story_id
               where s.user_id = $1 and ($2::uuid is null or q.id < $2) order by q.id desc limit $3) c
         left join plays p on p.id = c.play_id
         cross join lateral (select count(q.id)::int as pieces, count(x.hash)::int as sounds,
@@ -98,7 +104,7 @@ public sealed class ReadChapters : Service<ChaptersQuery, IReadOnlyList<ChapterH
           from pieces q left join sounds x on x.story_id = c.story_id and x.hash = q.sound left join figures g on g.id = q.figure_id where q.chapter_id = c.id) n
         order by c.id desc
         """, static r => new ChapterHead(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetString(5), r.IsDBNull(7) ? null : r.GetDouble(7),
-            new ChapterWay(r.GetString(5), r.GetString(6), r.GetInt32(8), r.GetInt32(9), r.GetInt32(10), r.GetInt32(11), r.GetInt32(12), r.GetInt32(13))),
+            new ChapterWay(r.GetString(5), r.GetString(6), r.GetInt32(8), r.GetInt32(9), r.GetInt32(10), r.GetInt32(11), r.GetInt32(12), r.GetInt32(13), r.GetInt32(14), r.GetInt32(15))),
         c.Ct, c.UserId, c.In.After, Math.Clamp(c.In.Limit, 1, PageRequest.MaxLimit));
 }
 
@@ -113,10 +119,14 @@ public sealed class ReadChapters : Service<ChaptersQuery, IReadOnlyList<ChapterH
 /// <param name="PcSeen">A program on a PC that can speak asked lately (not one that is setting itself up or has a problem).</param>
 /// <param name="Figured">Pieces that a figure says, not the narrator.</param>
 /// <param name="LargeOrders">Large AI jobs are allowed now.</param>
+/// <param name="ToTranslate">Lines of a chapter that is or was translated, and <paramref name="Translated"/> of them are done.</param>
+/// <param name="Language">The language of the story.</param>
+/// <param name="Foreign">The chapter was split from a text in another language: it can be translated (<see cref="TranslateChapter"/>).</param>
 public sealed record ChapterView(Guid Id, Guid Story, string StoryTitle, int Number, string Title, string State, string Ai, string? AiNote, string? Error, int Pieces, int Sounds, int Unsure, int WrongSound, double? PlaySeconds,
-    int Spoken, int Asked, int Voices, int Voiced, DateTimeOffset? AiWait, bool PcWorking, bool PcSeen, int Figured, bool LargeOrders)
+    int Spoken, int Asked, int Voices, int Voiced, DateTimeOffset? AiWait, bool PcWorking, bool PcSeen, int Figured, bool LargeOrders,
+    int ToTranslate, int Translated, string Language, bool Foreign)
 {
-    public ChapterWay Way => new(State, Ai, Pieces, Sounds, Spoken, Asked, Voices, Voiced);
+    public ChapterWay Way => new(State, Ai, Pieces, Sounds, Spoken, Asked, Voices, Voiced, ToTranslate, Translated);
 }
 
 /// <summary>One chapter with its progress and what it waits for.</summary>
@@ -136,17 +146,20 @@ public sealed class ReadChapter(TimeProvider clock) : Service<Guid, ChapterView>
               count(p.id)::int, count(n.hash)::int, (count(p.id) filter (where not p.sure))::int, (count(p.id) filter (where n.words < 1))::int, max(y.seconds),
               (count(p.id) filter (where p.kind <> 'narration'))::int, (count(p.id) filter (where p.kind <> 'narration' and p.ai_done))::int,
               (count(distinct p.figure_id))::int, (count(distinct p.figure_id) filter (where g.seed is not null))::int,
-              (select max(j.run_after) from jobs j where j.kind in ('novel.split', 'novel.figures', 'novel.label') and j.key = replace(c.id::text, '-', '') and j.state = 'waiting' and j.run_after > $3),
+              (select max(j.run_after) from jobs j where j.kind in ('novel.translate', 'novel.split', 'novel.figures', 'novel.label') and j.key = replace(c.id::text, '-', '') and j.state = 'waiting' and j.run_after > $3),
               exists (select 1 from worker_tasks t where t.story_id = s.id and t.state = 'leased' and t.lease_until > $3),
               exists (select 1 from speaking_programs k join connected_apps a on a.id = k.app_id where a.revoked_at is null and 'speak' = any(a.scopes) and k.seen_at > $4 and coalesce(k.phase, 'ready') not in ('setup', 'problem')),
               (count(p.id) filter (where g.number > 0))::int,
-              exists (select 1 from instance_settings i where i.key = 'ai.order_calls' and i.value::text <> '0')
+              exists (select 1 from instance_settings i where i.key = 'ai.order_calls' and i.value::text <> '0'),
+              c.source_lines, (select count(*)::int from jsonb_object_keys(c.translated)), s.language,
+              case when c.source is null and (c.labelled or c.state = 'failed') then left(c.body, $5) else '' end
             from chapters c join stories s on s.id = c.story_id
             left join pieces p on p.chapter_id = c.id left join figures g on g.id = p.figure_id left join sounds n on n.story_id = s.id and n.hash = p.sound left join plays y on y.id = c.play_id
             where c.id = $2 and s.user_id = $1 group by c.id, s.id
             """, static r => new ChapterView(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetString(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7), r.IsDBNull(8) ? null : r.GetString(8),
                 r.GetInt32(9), r.GetInt32(10), r.GetInt32(11), r.GetInt32(12), r.IsDBNull(13) ? null : r.GetDouble(13),
-                r.GetInt32(14), r.GetInt32(15), r.GetInt32(16), r.GetInt32(17), r.IsDBNull(18) ? null : r.GetFieldValue<DateTimeOffset>(18), r.GetBoolean(19), r.GetBoolean(20), r.GetInt32(21), r.GetBoolean(22)), c.Ct, c.UserId, c.In, now, now - Lately);
+                r.GetInt32(14), r.GetInt32(15), r.GetInt32(16), r.GetInt32(17), r.IsDBNull(18) ? null : r.GetFieldValue<DateTimeOffset>(18), r.GetBoolean(19), r.GetBoolean(20), r.GetInt32(21), r.GetBoolean(22),
+                r.GetInt32(23), r.GetInt32(24), r.GetString(25), SourceLanguage.Differs(r.GetString(26), r.GetString(25))), c.Ct, c.UserId, c.In, now, now - Lately, SourceLanguage.Sample);
         return rows.Count == 1 ? rows[0] : Error.NotFound();
     }
 }

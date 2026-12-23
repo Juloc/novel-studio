@@ -35,6 +35,36 @@ public static class AiAnswers
         return found;
     }
 
+    /// <summary>The longest title the AI may give.</summary>
+    public const int LongestTitle = 60;
+
+    /// <summary>
+    /// The translated lines of <c>[[line, "text"], ...]</c>: every asked line exactly once, not empty, and without kana, hangul or ideographs (the target is German or English).
+    /// A line that is missing, double or wrong is not in the result (it is asked once more). The lines 0 and -1 stand for titles (<see cref="ChapterTitle"/>, <see cref="StoryTitle"/>).
+    /// </summary>
+    public static Dictionary<int, string> Translation(string answer, IReadOnlySet<int> asked)
+    {
+        var found = new Dictionary<int, string>();
+        var twice = new HashSet<int>();
+        using var doc = Parse(answer, '[', ']');
+        if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Array) return found;
+        foreach (var e in doc.RootElement.EnumerateArray())
+        {
+            if (e.ValueKind != JsonValueKind.Array || e.GetArrayLength() != 2) continue;
+            if (!Number(e[0], out var line) || !asked.Contains(line)) continue;
+            if (found.ContainsKey(line) || twice.Contains(line)) { found.Remove(line); twice.Add(line); continue; }
+            if (e[1].ValueKind != JsonValueKind.String) continue;
+            // a line stays one line
+            var text = new string([.. e[1].GetString()!.Select(c => char.IsControl(c) || c is '\u2028' or '\u2029' ? ' ' : c)]).Trim();
+            if (text.Length == 0 || text.Any(SourceLanguage.IsEastAsian)) continue;
+            if (line <= 0 && text.Length > LongestTitle) text = text[..LongestTitle].TrimEnd();
+            found[line] = text;
+        }
+        return found;
+    }
+
+    public const int ChapterTitle = 0, StoryTitle = -1;
+
     /// <summary>The figures answer <c>{"new":[...],"aliases":[{"figure":1,"names":["..."]}]}</c>. A name that does not occur in <paramref name="text"/> is dropped, and with it a figure that has none.</summary>
     public static FiguresAnswer Figures(string answer, string text, IReadOnlySet<int> known)
     {

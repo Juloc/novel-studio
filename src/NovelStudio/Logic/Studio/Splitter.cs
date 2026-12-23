@@ -39,7 +39,7 @@ public static class Splitter
         return pieces;
     }
 
-    private static bool IsBreak(ReadOnlySpan<char> line)
+    internal static bool IsBreak(ReadOnlySpan<char> line)
     {
         var count = 0;
         var strong = false;

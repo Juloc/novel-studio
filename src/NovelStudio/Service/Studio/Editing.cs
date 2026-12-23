@@ -107,6 +107,56 @@ public sealed class RestartAi(Jobs jobs, IChapterAi ai) : Service<Guid, None>
     }
 }
 
+/// <summary>
+/// For a chapter that was split from a text in another language than its story's: what was made from it is thrown away (pieces, tasks, the audio play, figures no other chapter uses) and it starts
+/// again with the translation.
+/// </summary>
+[NoTool("the studio is worked by its pages")]
+public sealed class TranslateChapter(Jobs jobs, IChapterAi ai) : Service<Guid, None>
+{
+    public override ServiceInfo Info => new(Op.Write, Words.WritePermission);
+
+    /// <summary>How many lines there are to translate, for the progress.</summary>
+    internal static async Task CountLinesAsync(SqlTx tx, Guid chapter, CancellationToken ct)
+    {
+        var body = (await tx.QueryAsync("select body from chapters where id = $1", static r => r.GetString(0), ct, chapter))[0];
+        await tx.ExecAsync("update chapters set source_lines = $2 where id = $1", ct, chapter, TranslateJob.Lines(body).Count);
+    }
+
+    protected override async ValueTask<Result<None>> Run(Call<Guid> c)
+    {
+        var found = await c.Tx.QueryAsync("""
+            select c.state, c.labelled, c.story_id, c.order_id, c.source is null, left(c.body, $3), s.language, c.number, c.title, s.title
+            from chapters c join stories s on s.id = c.story_id where c.id = $1 and s.user_id = $2 for update of c
+            """, static r => (State: r.GetString(0), Labelled: r.GetBoolean(1), Story: r.GetGuid(2), Order: r.IsDBNull(3) ? (Guid?)null : r.GetGuid(3), Original: r.GetBoolean(4), Sample: r.GetString(5),
+                Language: r.GetString(6), Number: r.GetInt32(7), Title: r.GetString(8), StoryTitle: r.GetString(9)), c.Ct, c.In, c.UserId, SourceLanguage.Sample);
+        if (found.Count == 0) return Error.NotFound();
+        var chapter = found[0];
+        if (!chapter.Original || !SourceLanguage.Differs(chapter.Sample, chapter.Language)) return default(None);
+        if (!chapter.Labelled && chapter.State != Words.Failed) return Owned.Busy;          // a job is working on it
+        await StudioStore.LockAsync(c.Tx, chapter.Story, c.Ct);
+        if (chapter.Order is { } order) await ai.FinishAsync(order, c.Ct);
+        await c.Tx.ExecAsync("delete from worker_tasks where chapter_id = $1", c.Ct, c.In);
+        await c.Tx.ExecAsync("delete from plays where chapter_id = $1", c.Ct, c.In);
+        await c.Tx.ExecAsync("delete from pieces where chapter_id = $1", c.Ct, c.In);
+        await c.Tx.ExecAsync("""
+            delete from figures f where f.story_id = $1 and f.number > 0 and not exists (select 1 from pieces p where p.figure_id = f.id)
+              and not exists (select 1 from chapters o where o.story_id = $1 and o.id <> $2 and o.figures_done and not o.labelled)
+            """, c.Ct, chapter.Story, c.In);
+        // a title that is the heading of the text came from it; another one was typed by the person and stays
+        var heading = CreateChapter.HeadingOf(chapter.Sample);
+        await c.Tx.ExecAsync("""
+            update chapters set state = 'translating', ai = 'pending', ai_note = null, order_id = null, figures_done = false, labelled = false, error = null, told = null, translated = '{}',
+              title_from_text = $2, story_from_text = $3 where id = $1
+            """, c.Ct, c.In, chapter.Title == heading, chapter.StoryTitle == heading);
+        await CountLinesAsync(c.Tx, c.In, c.Ct);
+        // the other chapters of the story may have shared a task for a voice with this one
+        await Owned.ReplanAsync(c.Tx, chapter.Story, c.Ct);
+        await jobs.QueueAsync(c.Tx, TranslateJob.Name, c.In.ToString("N"), ct: c.Ct);
+        return default(None);
+    }
+}
+
 /// <param name="Seeds">The calm clips of the description as it is now, to choose from.</param>
 public sealed record ClipView(int Seed, double Seconds, double Pitch, bool Cut, double Words);
 public sealed record FigureView(Guid Id, int Number, string Name, string[] Aliases, string Sex, string Age, string Role, string Voice, int? Seed, IReadOnlyList<ClipView> Seeds);

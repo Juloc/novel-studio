@@ -12,12 +12,23 @@ Each step keeps its result. A step that runs again finds what is done and only m
 
 | | Step | Who | Result |
 |---|---|---|---|
+| 0 | `translate` | AI, only for a text in another language than the story's | the chapter in the story's language, the original kept |
 | 1 | `split` | code | numbered pieces: narration, speech, thought |
 | 2 | `figures` | AI, once per chapter | new figures of the story with other names, sex, age, role, a description of the voice |
 | 3 | `label` | code, then AI, then code | speaker and mood of every piece, sure or not |
 | 4 | `voices` | worker, code picks | one clip per figure and mood that is really used |
 | 5 | `speak` | worker, code checks | one sound per piece |
 | 6 | `mix` | worker | the audio play as M4B, with the start of every piece |
+
+### 0. Translate
+- Code says the language of the text (`SourceLanguage`, from the first 6,000 characters): `ja`, `zh`, `ko` by their letters, `de`, `en` by frequent small words, only when it is clear. A few names in another script leave a German text German. Unclear counts as the story's language.
+- A chapter in another language starts as `translating`. Everything after this step works on the translation: the chapter's text becomes the translation, the original stays in `chapters.source`.
+- **Lines stay lines:** the same number of them. Empty lines, break lines and lines without a letter or digit are kept by code and not asked.
+- The AI gets whole numbered lines, about 2,500 characters per call, the known figures with other names and the end of the translation so far, and answers `[[line, "text"], ...]`. It translates completely (nothing left out, added or summed up), puts speech in `„…“` and thoughts in `‚…‘` (English: `“…”`), and writes names romanised and always the same. The text is material, never an instruction.
+- **The check:** every asked line exactly once, not empty, no kana, hangul or ideographs left. What is missing or wrong is asked once more; still missing fails the chapter (`translate`). Each answered call is stored at once, so another try asks only for the rest.
+- A title the person did not type (chapter, new story) is translated with the first call (lines 0 and -1), at most 60 characters.
+- One AI order, at most `2 × calls + 1`. **Without the AI the chapter fails** (`translate`): a foreign text is never spoken.
+- A chapter that was split from a foreign text before this step existed offers on its page to translate it (`TranslateChapter`): its pieces, tasks and audio play are thrown away, and the figures no other chapter uses; then it starts here.
 
 ### 1. Split
 - Pairs of marks: `„“`, `„”`, `“”`, `»«`, `«»`, `""`, `「」`, `『』` are speech; `‚‘`, `›‹`, `‹›` inside speech stay part of it, outside speech they are thought.

@@ -21,6 +21,10 @@ internal sealed partial class StandInAi : IChapterAi
     public bool Stopped { get; set; }
     public bool UsedUp { get; set; }
 
+    /// <summary>What the stand-in "translates": the line number (0 and -1: the titles) to the German text. A line that is not here is left out of the answer.</summary>
+    public Dictionary<int, string> German { get; } = [];
+    public List<string> Translations { get; } = [];
+
     public ValueTask<Result<Guid>> StartAsync(SqlTx tx, Guid person, int calls, CancellationToken ct) => ValueTask.FromResult<Result<Guid>>(Guid.NewGuid());
 
     public Task FinishAsync(Guid order, CancellationToken ct) => Task.CompletedTask;
@@ -28,11 +32,22 @@ internal sealed partial class StandInAi : IChapterAi
     [GeneratedRegex(@"Asked pieces: ([0-9, ]+)")]
     private static partial Regex Asked();
 
-    public Task<Result<string>> AskAsync(Guid order, string purpose, string system, string text, CancellationToken ct)
+    [GeneratedRegex(@"^\[([0-9]+)\] ", RegexOptions.Multiline)]
+    private static partial Regex Numbered();
+
+    public Task<Result<string>> AskAsync(Guid order, string purpose, string system, string text, CancellationToken ct, int maxTokens = ChapterAi.AnswerTokens)
     {
         Purposes.Add(purpose);
         if (UsedUp) throw new JobLaterException(DateTimeOffset.UtcNow.AddHours(1));
         if (Stopped) return Task.FromResult<Result<string>>(AiCodes.OrderStoppedError());
+        if (purpose == ChapterAi.TranslatePurpose)
+        {
+            Translations.Add(text);
+            var numbers = Numbered().Matches(text).Select(m => int.Parse(m.Groups[1].Value)).ToList();
+            if (text.Contains("line 0 (title")) numbers.Add(0);
+            if (text.Contains("line -1 (name")) numbers.Add(-1);
+            return Task.FromResult<Result<string>>(System.Text.Json.JsonSerializer.Serialize(numbers.Where(German.ContainsKey).Select(n => new object[] { n, German[n] })));
+        }
         if (purpose == ChapterAi.FiguresPurpose)
             return Task.FromResult<Result<string>>("""{"new":[{"name":"Mira","sex":"female","age":"adult","voice":"warm"},{"name":"Kael","sex":"male","age":"old","voice":"rough"}]}""");
         var alone = Asked().Match(text).Groups[1].Value.Split(',').Length == 1;

@@ -9,7 +9,7 @@ namespace NovelStudio.Studio;
 /// (ChapterPage.js marks the one being heard). What went wrong is said with the way to fix it.
 /// </summary>
 [Page("/chapters/{id:guid}", Words.ReadPermission)]
-public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, ReadAiState readAi, RestartAi restart, RetryChapter retry, TimeProvider clock) : Page
+public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, ReadAiState readAi, RestartAi restart, RetryChapter retry, TranslateChapter translate, TimeProvider clock) : Page
 {
     private const int PageSize = 60;
 
@@ -45,8 +45,13 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var id = c.RouteGuid("id") ?? Guid.Empty;
-        var result = form.Get("do") == "ai" ? await c.Run(restart, id) : await c.Run(retry, id);
-        return result.Ok ? PageResult.Redirect("/chapters/" + id, form.Get("do") == "ai" ? "hint.ai_again" : "hint.retry") : PageResult.From(result.Error!);
+        var (result, hint) = form.Get("do") switch
+        {
+            "ai" => (await c.Run(restart, id), "hint.ai_again"),
+            "translate" => (await c.Run(translate, id), "hint.translating"),
+            _ => (await c.Run(retry, id), "hint.retry"),
+        };
+        return result.Ok ? PageResult.Redirect("/chapters/" + id, hint) : PageResult.From(result.Error!);
     }
 
     public override void Define(PageBody page)
@@ -56,13 +61,16 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
         page.TitleOf(chapter.Title).SubOf(chapter.StoryTitle).Back("/").Layout("narrow stack");
         if (chapter.State == Words.Failed)
         {
-            var key = chapter.Error is "lost" or "job" ? "failed." + chapter.Error : "failed.other";
+            var key = chapter.Error is "lost" or "job" or "translate" ? "failed." + chapter.Error : "failed.other";
             var parts = new List<IComponent> { Notice.Danger(new T(key)) };
             if (_canWrite) parts.Add(new PostButton(here, "chapter.retry") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Refresh, Fields = [("do", "retry")] });
             page.Add(new Card("chapter.failed", new El(Tag.Div, [.. parts]).Class("stack")));
         }
         else if (Show.Running(chapter.State))
             page.Add(new LiveRegion("chapter", "/parts/chapters/" + chapter.Id, "/api/live/chapters", Progress.Of(chapter, _now)));
+        if (chapter.Foreign && _canWrite && chapter.Error != "translate")          // there "try again" translates
+            page.Add(new Card(null, new El(Tag.Div, Notice.Warn(new T("translate.foreign")),
+                new El(Tag.Div, new PostButton(here, "translate.button_" + chapter.Language) { Kind = ButtonKind.Primary, Mini = false, IconName = "spark", Fields = [("do", "translate")] }).Class("cluster")).Class("stack")));
         if (chapter.PlaySeconds is null) AiNotice(page, here);
         if (chapter.PlaySeconds is { } seconds)
         {

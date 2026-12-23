@@ -3,13 +3,16 @@ using Base.Ui;
 
 namespace NovelStudio.Studio;
 
-/// <summary>The progress of a running chapter: the six steps with their real progress, and what it waits for in plain words.</summary>
+/// <summary>The progress of a running chapter: the steps with their real progress, and what it waits for in plain words.</summary>
 internal static class Progress
 {
     private static readonly (string Key, double Weight, string State)[] Way =
     [
         ("text", 1, Words.Splitting), ("figures", 1, Words.Figures), ("speakers", 2, Words.Labelling), ("voices", 3, Words.Voices), ("speaking", 6, Words.Speaking), ("mixing", 1, Words.Mixing),
     ];
+
+    // only for a chapter that is or was translated
+    private const double TranslatingWeight = 3;
 
     /// <summary>What the region of the page holds. A chapter that is over says "done" (or "failed"), which makes the page read itself again.</summary>
     public static IComponent Of(ChapterView chapter, DateTimeOffset now)
@@ -26,15 +29,17 @@ internal static class Progress
 
     private static StepJobView Steps(ChapterWay way, DateTimeOffset now)
     {
-        var view = new StepJobView(Way.Select(s => new JobStepDef(s.Key, s.Weight)));
+        (string Key, double Weight, string State)[] steps = way.ToTranslate > 0 ? [("translating", TranslatingWeight, Words.Translating), .. Way] : Way;
+        var view = new StepJobView(steps.Select(s => new JobStepDef(s.Key, s.Weight)));
         var seq = 0L;
-        foreach (var step in Way)
+        foreach (var step in steps)
         {
             if (step.State == way.State)
             {
                 view.Apply(new JobEvent(++seq, now, "step", step.Key, "running"));
                 var (done, total) = step.State switch
                 {
+                    Words.Translating => (way.Translated, way.ToTranslate),
                     Words.Labelling => (way.Asked, way.Ai == Words.AiPending ? way.Spoken : 0),
                     Words.Voices => (way.Voiced, way.Voices),
                     Words.Speaking => (way.Sounds, way.Pieces),

@@ -2,6 +2,11 @@
 
 Versions follow SemVer. The version stands in `Directory.Build.props`.
 
+## 0.1.0-dev.6
+
+- A chapter in another language than the story's, for example a Japanese one for a German story, is translated by the AI first; then it becomes the audio play as usual. The original is kept.
+- A chapter made earlier from such a text can be translated from its page.
+
 ## 0.1.0-dev.5 (2026-12-23)
 
 - The list of chapters and the page of a chapter show the same progress.

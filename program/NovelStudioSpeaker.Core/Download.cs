@@ -195,9 +195,11 @@ public sealed class Downloader(HttpClient http, Func<TimeSpan, CancellationToken
                 }
             }
         }
-        catch (Exception e)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
-            if (e is not OperationCanceledException) await others.CancelAsync();
+            // a connection that is torn down by the cancel is no failure of its own
+            if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
+            await others.CancelAsync();
             throw;
         }
         finally { _slots.Release(); }

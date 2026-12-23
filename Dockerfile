@@ -18,9 +18,21 @@ COPY ${APP_DIR} ${APP_DIR}
 ARG COMMIT=
 RUN dotnet publish ${APP_DIR}/NovelStudio.csproj -c Release -o /app -p:SourceRevisionId=${COMMIT}
 
+# The speaking program for Windows (docs/PROGRAM.md): one self-contained file for win-x64, cross-built here. It carries worker/ inside.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS program
+WORKDIR /src
+COPY global.json Directory.Build.props Directory.Packages.props ./
+ARG BASE_DIR
+COPY ${BASE_DIR}/build ${BASE_DIR}/build
+COPY program program
+COPY worker worker
+RUN dotnet publish program/NovelStudioSpeaker/NovelStudioSpeaker.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o /program
+
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app .
+# the app sends this file to whoever downloads the speaking program, and to the program itself when it updates
+COPY --from=program /program/NovelStudioSpeaker.exe ./program/
 # BASE_DATA: the folder for the server's own key file; the volume data in the Compose file, so it survives an update (AUTH-04)
 ENV ASPNETCORE_HTTP_PORTS=8080 BASE_DATA=/data
 # Little memory (0.4, measured on caddy: an idle app around 50-65 MB of its own memory): the workstation collector without a background thread,

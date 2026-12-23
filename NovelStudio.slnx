@@ -1,4 +1,8 @@
 <Solution>
+  <Folder Name="/program/">
+    <Project Path="program/NovelStudioSpeaker.Core/NovelStudioSpeaker.Core.csproj" />
+    <Project Path="program/NovelStudioSpeaker/NovelStudioSpeaker.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/NovelStudio/NovelStudio.csproj" />
   </Folder>

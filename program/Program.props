@@ -1,0 +1,7 @@
+<Project>
+  <!-- What both projects of the speaking program share, on top of Directory.Build.props. -->
+  <PropertyGroup>
+    <!-- the base builds invariant on Linux; the program runs on Windows and speaks German or English after it -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+</Project>

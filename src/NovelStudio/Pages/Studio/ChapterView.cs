@@ -21,7 +21,8 @@ internal static class Progress
         if (!Show.Running(chapter.State)) return new JobPanel(new JobProgress("done", null, 0, 0, null), here, here);
         var parts = new List<IComponent> { new JobPanel(Steps(chapter.Way, now), here) { Live = false } };
         if (Waiting(chapter, now) is { } waiting) parts.Add(waiting);
-        return new El(Tag.Div, [.. parts]).Class("stack");
+        var panel = new El(Tag.Div, [.. parts]).Class("stack");
+        return chapter.State == Words.Checking ? panel.Class("checking") : panel;
     }
 
     /// <summary>The whole percent of the way that is done, for the bar in the list: the same number the page of the chapter shows.</summary>
@@ -30,7 +31,9 @@ internal static class Progress
     private static StepJobView Steps(ChapterWay way, DateTimeOffset now)
     {
         (string Key, double Weight, string State)[] steps = way.ToTranslate > 0 ? [("translating", TranslatingWeight, Words.Translating), .. Way] : Way;
-        var view = new StepJobView(steps.Select(s => new JobStepDef(s.Key, s.Weight)));
+        var defs = steps.Select(s => new JobStepDef(s.Key, s.Weight));
+        if (way.State == Words.Checking) defs = defs.Append(new JobStepDef("you", 1e-9));
+        var view = new StepJobView(defs);
         var seq = 0L;
         foreach (var step in steps)
         {
@@ -49,12 +52,20 @@ internal static class Progress
                 break;
             }
             view.Apply(new JobEvent(++seq, now, "step", step.Key, "done"));
+            // while it waits for the person nothing runs: the figures are done, the speakers are not started
+            if (way.State == Words.Checking && step.State == Words.Figures)
+            {
+                // the panel takes its heading from the step that runs: one without weight that only says whose turn it is (its row is hidden, ChapterPage.css)
+                view.Apply(new JobEvent(++seq, now, "step", "you", "running"));
+                break;
+            }
         }
         return view;
     }
 
     private static IComponent? Waiting(ChapterView chapter, DateTimeOffset now)
     {
+        if (chapter.State == Words.Checking) return Notice.Info(new T("wait.figures"));
         if (chapter.AiWait is { } until && until > now)
             return Notice.Info(new Written((ref Html h, object? _) => h.T("wait.ai", ("time", h.StampText(until)))));
         if (chapter.State is not (Words.Voices or Words.Speaking or Words.Mixing)) return null;
@@ -63,17 +74,30 @@ internal static class Progress
     }
 }
 
+/// <summary>What the live region of a chapter's page holds: the progress and, from the end of the figures step on, the figures.</summary>
+internal static class ChapterLive
+{
+    public static IComponent Of(ChapterView chapter, DateTimeOffset now, bool canWrite, FormState form)
+    {
+        var progress = Progress.Of(chapter, now);
+        var parts = Show.Running(chapter.State) && chapter.Listed ? [progress, FigureCheck.Of(chapter, canWrite, form)] : new[] { progress };
+        return new El(Tag.Div, parts).Class("stack");
+    }
+}
+
 [Part("/parts/chapters/{id:guid}", Words.ReadPermission)]
 public sealed class ChapterProgressPart(ReadChapter read, TimeProvider clock) : Part
 {
     private ChapterView? _chapter;
+    private bool _canWrite;
 
     public override async ValueTask Load(PageContext c)
     {
         var result = await c.Run(read, c.RouteGuid("id") ?? Guid.Empty);
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _chapter = result.Value;
+        _canWrite = c.Allows(Words.WritePermission);
     }
 
-    public override IComponent Define() => Progress.Of(_chapter!, clock.GetUtcNow());
+    public override IComponent Define() => ChapterLive.Of(_chapter!, clock.GetUtcNow(), _canWrite, FormState.New());
 }

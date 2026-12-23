@@ -1,6 +1,7 @@
 using System.Globalization;
 using Base.Ui;
 using Base.Web;
+using Base.Web.Settings;
 
 namespace NovelStudio.Studio;
 
@@ -9,7 +10,8 @@ namespace NovelStudio.Studio;
 /// (ChapterPage.js marks the one being heard). What went wrong is said with the way to fix it.
 /// </summary>
 [Page("/chapters/{id:guid}", Words.ReadPermission)]
-public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, ReadAiState readAi, RestartAi restart, RetryChapter retry, TranslateChapter translate, TimeProvider clock) : Page
+public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, ReadAiState readAi, RestartAi restart, RetryChapter retry, TranslateChapter translate,
+    ConfirmFigures confirm, SaveSettings settings, TimeProvider clock) : Page
 {
     private const int PageSize = 60;
 
@@ -45,9 +47,18 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var id = c.RouteGuid("id") ?? Guid.Empty;
+        if (form.Get("do") == "wait")
+        {
+            var on = form.Get("wait") == "1";
+            var saved = await c.Run(settings, new SaveSettingsInput([SettingChange.Flag(Words.WaitSetting, on)]));
+            // switched off while this chapter waits: it goes on
+            if (saved.Ok && !on) saved = await c.Run(confirm, id);
+            return saved.Ok ? PageResult.Redirect("/chapters/" + id, "hint.wait_saved") : PageResult.From(saved.Error!);
+        }
         var (result, hint) = form.Get("do") switch
         {
             "ai" => (await c.Run(restart, id), "hint.ai_again"),
+            "confirm" => (await c.Run(confirm, id), "hint.figures_go"),
             "translate" => (await c.Run(translate, id), "hint.translating"),
             _ => (await c.Run(retry, id), "hint.retry"),
         };
@@ -67,7 +78,11 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
             page.Add(new Card("chapter.failed", new El(Tag.Div, [.. parts]).Class("stack")));
         }
         else if (Show.Running(chapter.State))
-            page.Add(new LiveRegion("chapter", "/parts/chapters/" + chapter.Id, "/api/live/chapters", Progress.Of(chapter, _now)));
+            {
+            // what a part that arrives later needs: a card brings no scripts of its own
+            page.Add(new PartScripts());
+            page.Add(new LiveRegion("chapter", "/parts/chapters/" + chapter.Id, "/api/live/chapters", ChapterLive.Of(chapter, _now, _canWrite, Form)));
+        }
         if (chapter.Foreign && _canWrite && chapter.Error != "translate")          // there "try again" translates
             page.Add(new Card(null, new El(Tag.Div, Notice.Warn(new T("translate.foreign")),
                 new El(Tag.Div, new PostButton(here, "translate.button_" + chapter.Language) { Kind = ButtonKind.Primary, Mini = false, IconName = "spark", Fields = [("do", "translate")] }).Class("cluster")).Class("stack")));
@@ -80,15 +95,28 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
                 MediaPlayer.Audio(src, chapter.Title),
                 new El(Tag.Div, new LinkButton(src + "?download=1", "common.download", ButtonKind.Tonal) { IconName = "download" }).Class("cluster")).Class("stack")));
             AiNotice(page, here);
+            if (chapter.Listed && !Show.Running(chapter.State)) page.Add(FigureCheck.Of(chapter, _canWrite, Form));
             if (chapter.WrongSound > 0) page.Add(Notice.Warn(new Written((ref Html h, object? _) => h.Plural("chapter.wrong_sound", chapter.WrongSound))));
             Transcript(page, here);
         }
+        // a chapter without a play has its figures too (it failed later)
+        if (chapter.PlaySeconds is null && chapter.Listed && !Show.Running(chapter.State)) page.Add(FigureCheck.Of(chapter, _canWrite, Form));
         var actions = new List<IComponent>();
         if (_canWrite && chapter.PlaySeconds is not null) actions.Add(new LinkButton(here + "/edit", "chapter.improve", ButtonKind.Primary) { IconName = Ic.Edit });
         actions.Add(new LinkButton("/stories/" + chapter.Story + "/voices", "voices.title", ButtonKind.Quiet) { IconName = "volume" });
         // a plain key, not a red one: base puts every red action behind the three dots, and this one only leads to the question
         if (_canWrite) actions.Add(new LinkButton(here + "/delete", "common.delete", ButtonKind.Quiet) { IconName = Ic.Trash });
         page.Add(new ActionBar(null, null, [.. actions]));
+    }
+
+    private sealed class PartScripts : IComponent
+    {
+        public void Write(ref Html h)
+        {
+            h.Use("kit.js");
+            h.Use("c/DialogHost.js");
+            h.Use("c/AutoSave.js");
+        }
     }
 
     // the AI was off or not allowed: why, the way to fix it and another try

@@ -21,6 +21,9 @@ internal sealed partial class StandInAi : IChapterAi
     public bool Stopped { get; set; }
     public bool UsedUp { get; set; }
 
+    /// <summary>What the figures step is answered with.</summary>
+    public string Figures { get; set; } = """{"new":[{"name":"Mira","sex":"female","age":"adult","voice":"warm"},{"name":"Kael","sex":"male","age":"old","voice":"rough"}]}""";
+
     /// <summary>What the stand-in "translates": the line number (0 and -1: the titles) to the German text. A line that is not here is left out of the answer.</summary>
     public Dictionary<int, string> German { get; } = [];
     public List<string> Translations { get; } = [];
@@ -49,7 +52,7 @@ internal sealed partial class StandInAi : IChapterAi
             return Task.FromResult<Result<string>>(System.Text.Json.JsonSerializer.Serialize(numbers.Where(German.ContainsKey).Select(n => new object[] { n, German[n] })));
         }
         if (purpose == ChapterAi.FiguresPurpose)
-            return Task.FromResult<Result<string>>("""{"new":[{"name":"Mira","sex":"female","age":"adult","voice":"warm"},{"name":"Kael","sex":"male","age":"old","voice":"rough"}]}""");
+            return Task.FromResult<Result<string>>(Figures);
         var alone = Asked().Match(text).Groups[1].Value.Split(',').Length == 1;
         var labels = Asked().Match(text).Groups[1].Value.Split(',', StringSplitOptions.TrimEntries).Select(n =>
         {
@@ -70,11 +73,13 @@ internal sealed class StudioKit : IAsyncDisposable
     public (Guid Id, string Token) Admin { get; private set; }
     public string Key { get; private set; } = "";
 
-    public static async Task<StudioKit> StartAsync(IChapterAi? ai = null, SpeakerProgram? program = null)
+    /// <param name="wait">The owner's switch "wait at new figures" (on for a real person): off here, so that a chapter goes through by itself.</param>
+    public static async Task<StudioKit> StartAsync(IChapterAi? ai = null, SpeakerProgram? program = null, bool wait = false)
     {
         var app = await AppKit.StartAsync(background: false, services: s => { if (ai is not null) s.TryAddSingleton(ai); if (program is not null) s.TryAddSingleton(program); });
         var kit = new StudioKit { App = app, Owner = await app.AddPersonAsync("Test Owner", "member"), Admin = await app.AddPersonAsync("Test Admin", "admin") };
         kit.Key = (await kit.ConnectAsync(47800)).Key;
+        if (!wait) await kit.SqlAsync("insert into user_settings (user_id, key, value) values ($1, $2, 'false')", kit.Owner.Id, Words.WaitSetting);
         return kit;
     }
 

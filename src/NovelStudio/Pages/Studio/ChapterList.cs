@@ -15,7 +15,7 @@ internal static class ChapterList
     private static IComponent Row(ChapterHead chapter)
     {
         var running = Show.Running(chapter.State);
-        var (lead, tone) = chapter.State switch { Words.Done => ("headphones", (string?)null), Words.Failed => (Ic.Alert, "danger"), _ => ("clock", null) };
+        var (lead, tone) = chapter.State switch { Words.Done => ("headphones", (string?)null), Words.Failed => (Ic.Alert, "danger"), Words.Checking => (Ic.User, null), _ => ("clock", null) };
         IComponent sub = new Written((ref Html h, object? _) =>
         {
             h.Text(chapter.StoryTitle);
@@ -23,7 +23,7 @@ internal static class ChapterList
             if (chapter.State == Words.Done && chapter.Seconds is { } seconds) h.T("chapter.length", ("length", Show.Length(seconds)));
             else h.T(Show.StateKey(chapter.State));
         });
-        var badge = chapter.State switch { Words.Done => Badge.Ok("badge.done"), Words.Failed => Badge.Fail("badge.failed"), _ => Badge.Wait("badge.running") };
+        var badge = chapter.State switch { Words.Done => Badge.Ok("badge.done"), Words.Failed => Badge.Fail("badge.failed"), Words.Checking => Badge.Wait("badge.yours"), _ => Badge.Wait("badge.running") };
         return new ListRow(new Lead(lead, tone), new Text(chapter.Title), sub, badge)
         {
             Href = "/chapters/" + chapter.Id,

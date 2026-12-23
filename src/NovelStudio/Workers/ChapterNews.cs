@@ -13,7 +13,7 @@ namespace NovelStudio.Studio;
 
 /// <summary>
 /// Told after a write of a job or of the worker changed where chapters stand: the pages the person has open ask again (the live stream), and the bell rings once when an audio play is
-/// ready or has failed for good. Call it after the commit. It never fails the work that called it.
+/// ready, has failed for good, or waits for the person at its new figures. Call it after the commit. It never fails the work that called it.
 /// </summary>
 public sealed class ChapterNews(NpgsqlDataSource db, LiveHub live, Notifier notifier, SettingsStore settings, TextCatalog texts, ILogger<ChapterNews> log)
 {
@@ -28,15 +28,19 @@ public sealed class ChapterNews(NpgsqlDataSource db, LiveHub live, Notifier noti
             live.PublishRegion(Topic(person), "list");
             live.PublishRegion(Topic(person), "chapter");
             var ended = await db.QueryAsync("""
-                update chapters set told = state where story_id = $1 and state in ('done', 'failed') and told is distinct from state returning id, title, state
+                update chapters set told = state where story_id = $1 and state in ('done', 'failed', 'checking') and told is distinct from state returning id, title, state
                 """, static r => (Id: r.GetGuid(0), Title: r.GetString(1), State: r.GetString(2)), ct, story);
             if (ended.Count == 0) return;
             var words = texts.For(await LanguageAsync(person, ct));
             foreach (var chapter in ended)
             {
-                var ready = chapter.State == Words.Done;
-                await notifier.SendAsync(person, new NotificationDraft(ready ? "novel.ready" : "novel.failed", Say(words, ready ? "news.ready" : "news.failed"), chapter.Title,
-                    "/chapters/" + chapter.Id, ready ? "ok" : "danger", "chapter:" + chapter.Id.ToString("N")), ct);
+                var (kind, title, level) = chapter.State switch
+                {
+                    Words.Done => ("novel.ready", "news.ready", "ok"),
+                    Words.Checking => ("novel.figures", "news.figures", "info"),
+                    _ => ("novel.failed", "news.failed", "danger"),
+                };
+                await notifier.SendAsync(person, new NotificationDraft(kind, Say(words, title), chapter.Title, "/chapters/" + chapter.Id, level, "chapter:" + chapter.Id.ToString("N")), ct);
             }
         }
         catch (Exception e) when (e is not OperationCanceledException)

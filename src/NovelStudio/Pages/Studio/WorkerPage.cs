@@ -85,7 +85,9 @@ internal static class SpeakerList
         var away = p.Seen is not null && !p.Lately;
         // nothing said yet: the program waits for the person in its own window
         if (p.Phase is null && !away) parts.Add(new Muted("worker.choose"));
-        if (p.Lately && p.Phase == Speakers.Setup) Setup(parts, p);
+        if (p.Lately && (p.Phase == Speakers.Setup || (p.Phase == Speakers.Paused && p.Parts is not null))) Setup(parts, p);
+        if (p.Lately && p.Phase == Speakers.Waiting) parts.Add(new Muted("worker.waiting.why"));
+        if (p.Lately && p.Phase == Speakers.Paused) parts.Add(new Muted("worker.paused.why"));
         if (p.Lately && p.Phase == Speakers.Working && p.Current is { Total: > 0 } chapter) Speaking(parts, chapter);
         // only the known words are ever a text key; what the program wrote is never one
         if (p.Lately && p.Phase == Speakers.Problem)
@@ -112,7 +114,7 @@ internal static class SpeakerList
                 new NumberBox(Ic.Download, p.Left is { } left ? Left(ref h, left) : none, "worker.tile.left")).Write(ref h);
         }));
         if (p.Percent is { } whole) parts.Add(new Meter(whole, 100) { LabelKey = "worker.progress", Bare = true, MinPercent = 1 });
-        parts.Add(new RowList([.. SetupProgress.Of(p.Parts, p.Step, p.Done, p.Total).Select(StepRow)]));
+        parts.Add(new RowList([.. SetupProgress.Of(p.Parts, p.Step, p.Done, p.Total).Select(s => StepRow(s, p.Phase == Speakers.Paused))]));
     }
 
     // whole minutes, rounded up, so it never says "0"; from an hour on, hours and minutes
@@ -124,12 +126,12 @@ internal static class SpeakerList
         return minutes % 60 == 0 ? hours : hours + " " + Fmt.Duration(ref h, TimeSpan.FromMinutes(minutes % 60));
     }
 
-    private static IComponent StepRow(SetupStep step)
+    private static IComponent StepRow(SetupStep step, bool paused)
     {
         var icon = step.State == StepState.Done ? Ic.Check : step.Name switch { "libraries" => Ic.Download, "install" => "cpu", _ => "headphones" };
         IComponent[] end = step.State switch
         {
-            StepState.Now => [Badge.Info("worker.step.now")],
+            StepState.Now when !paused => [Badge.Info("worker.step.now")],
             StepState.Done => [Badge.Ok("worker.step.done")],
             _ => [],
         };
@@ -167,6 +169,7 @@ internal static class SpeakerList
             Speakers.Setup => Badge.Wait("worker.setup"),
             Speakers.Working => Badge.Info("worker.working"),
             Speakers.Waiting => Badge.Wait("worker.waiting"),
+            Speakers.Paused => Badge.Neutral("worker.paused"),
             Speakers.Problem => Badge.Danger("worker.problem"),
             _ => Badge.Ok("worker.ready"),
         };

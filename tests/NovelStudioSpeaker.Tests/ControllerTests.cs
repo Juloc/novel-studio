@@ -206,7 +206,7 @@ public class ControllerTests : IDisposable
         controller.Start();
         await Wait.For(() => _app.Asked.Any(a => a.Path == "/api/worker/v1/state"));
         var said = _app.Asked.First(a => a.Path == "/api/worker/v1/state").Body;
-        Assert.Contains("\"phase\":\"setup\"", said);
+        Assert.Contains("\"phase\":\"paused\"", said);
         Assert.Contains("\"percent\":", said);
         Assert.DoesNotContain("\"speed\"", said);
         Assert.DoesNotContain("\"left\"", said);

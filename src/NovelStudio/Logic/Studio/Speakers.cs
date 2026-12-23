@@ -12,9 +12,9 @@ public static class Speakers
     /// <summary>The live topic of the installation's programs, and the name of the region of the page that asks again.</summary>
     public const string Topic = "speakers", Region = "speakers";
 
-    public const string Setup = "setup", Ready = "ready", Working = "working", Waiting = "waiting", Problem = "problem";
+    public const string Setup = "setup", Ready = "ready", Working = "working", Waiting = "waiting", Paused = "paused", Problem = "problem";
 
-    public static readonly string[] Phases = [Setup, Ready, Working, Waiting, Problem];
+    public static readonly string[] Phases = [Setup, Ready, Working, Waiting, Paused, Problem];
     public static readonly string[] Steps = ["python", "libraries", "models"];
     public static readonly string[] Codes = ["no_card", "disk_full", "download_failed", "install_failed", "worker_stopped"];
 

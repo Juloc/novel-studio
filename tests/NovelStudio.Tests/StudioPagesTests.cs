@@ -240,6 +240,12 @@ public sealed partial class StudioPagesTests
                 Assert.Contains(text, page);
             Assert.DoesNotContain("/chapters/new", page);
 
+            // paused by the person: how far it is stays, nothing runs
+            page = await Says(new { name = "PC", version = "1", phase = "paused", parts, percent = 42 });
+            Assert.Contains("Pausiert", page);
+            Assert.Contains("12 von 47", page);
+            Assert.DoesNotContain("läuft", page);
+
             page = await Says(Phase("ready"));
             Assert.Contains("Erstes Kapitel einfügen", page);
             Assert.Contains("href=\"/chapters/new\"", page);

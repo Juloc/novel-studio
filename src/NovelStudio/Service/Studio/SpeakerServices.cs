@@ -74,7 +74,8 @@ public sealed class PutSpeakerState(NpgsqlDataSource db, TimeProvider clock, Liv
 
     protected override async ValueTask<Result<None>> Run(Call<SpeakerReport> c)
     {
-        var (r, setup) = (c.In, c.In.Phase == Speakers.Setup);
+        // a pause in the middle of the setup keeps how far it is
+        var (r, setup) = (c.In, c.In.Phase is Speakers.Setup or Speakers.Paused);
         var parts = setup && r.Parts is { } said ? Speakers.Parts.SelectMany(n => new[] { said[n]!.Done!.Value, said[n]!.Total!.Value }).ToArray() : null;
         await db.ExecAsync("""
             insert into speaking_programs (app_id, name, version, phase, step, done, total, code, seen_at, parts, percent, speed, left_seconds) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)

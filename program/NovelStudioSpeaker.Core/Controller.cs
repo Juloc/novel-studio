@@ -145,9 +145,13 @@ public sealed class Controller
                         var at = _setup ?? setup.Snapshot();
                         Show(View.Of(_texts, ViewKind.Paused, _texts.SetupPausedSentence) with { Setup = at });
                         // the app has the speed of the last report: without a new one its page would go on showing it
-                        reporter.Set(new Report("setup", at.Step, at.Done, at.Total, Setup: at with { Speed = null, Left = null }));
+                        reporter.Set(new Report("paused", at.Step, at.Done, at.Total, Setup: at with { Speed = null, Left = null }));
                     }
-                    else Show(Working(ViewKind.Paused));
+                    else
+                    {
+                        Show(Working(ViewKind.Paused));
+                        reporter.Set(new Report("paused"));
+                    }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { _log.Write($"paused: {e.GetType().Name}"); }
             }

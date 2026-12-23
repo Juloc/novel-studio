@@ -8,6 +8,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 - The app tells the connected programs which version of the speaking program it carries and sends it; an administrator downloads it at `/settings/worker/program`, the name of the file carries the address of the app.
 - The page "Speaking program" offers the download with three steps, and shows each connected program with what it does now and a way to take its access back.
 - The guided setup asks to download and connect the program.
+- Connecting asks one plain question, "May this PC speak?", instead of showing addresses; the page of the speaking program refreshes itself while a program reports.
 
 ## 0.1.0-dev.2 (2026-12-23)
 

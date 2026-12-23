@@ -22,7 +22,12 @@ Base's connect protocol (CONTRACT-03), nothing of our own. The app is the grante
   Always https; http only for `localhost`, `127.0.0.1` and `::1`.
 - The program listens on `127.0.0.1` only, on a port it chose once at random from 47800 to 48799 and keeps (so two PCs are two
   connected apps; base keeps one key per origin). It opens
-  `/connect?app=Novel Studio (<PC>)&return=http://127.0.0.1:<port>/back&want=speak&state=…&code_challenge=…&code_challenge_method=S256`.
+  `/settings/worker/connect?app=Novel Studio (<PC>)&return=http://127.0.0.1:<port>/back&want=speak&state=…&code_challenge=…&code_challenge_method=S256`.
+- `/settings/worker/connect` is the app's own page: "Allow this PC to speak for Novel Studio?" with the name of the PC and one button.
+  Base's consent page `/connect` shows an address and a return path, which says nothing to a person when the asking app is a program
+  on their own PC. Only the page is ours (a stopgap until base has one for programs, C-14): the checks (`ConnectRules`), the grant
+  (`GrantConnect`), its confirmation and the exchange are base's. It takes only `return=http://127.0.0.1:47800…48799/back` and only the
+  right `speak`; anything else is refused.
 - `/back` checks `state` and `iss`, the program exchanges the code at `POST /api/connect/token`
   (`code`, `code_verifier`, `return`), never follows a redirect, and answers the browser with a short page. The listener lives
   only while the program waits, 10 minutes at most.

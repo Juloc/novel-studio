@@ -108,6 +108,11 @@ public sealed class Texts(bool german)
     public string Next => T("Danach", "Next");
     public string OtherChapter => T("Ein anderes Kapitel", "Another chapter");
     public string Title(string chapter, bool own) => own ? ChapterName(chapter) : OtherChapter;
+    public string TagTranslating => T("Übersetzt gerade", "Translating");
+    public string Lines(int done, int total) => T($"Zeile {done} von {total}", $"Line {done} of {total}");
+    public string LineCount(int total) => T($"{total} Zeilen", $"{total} lines");
+    public string LinesOpen(int count) => T($"{count} Zeilen übrig", $"{count} lines left");
+    public string StepTranslate => T("Übersetzen", "Translate");
     public string StepVoices => T("Stimmen", "Voices");
     public string StepSentences => T("Sätze", "Sentences");
     public string StepMix => T("Zusammensetzen", "Putting together");

@@ -10,8 +10,11 @@ public enum ViewAction { None, SubmitAddress, Connect, Cancel, Pause, Resume, Op
 public sealed record Speaking(string Novel, string Chapter, int Done, int Total, int? Minutes)
 {
     public bool Own { get; init; } = true;
-    /// <summary><c>voices</c>, <c>speaking</c> or <c>mixing</c>.</summary>
+    /// <summary><c>translating</c>, <c>voices</c>, <c>speaking</c> or <c>mixing</c>; while translating <see cref="Done"/> and <see cref="Total"/> count lines.</summary>
     public string Step { get; init; } = "speaking";
+    public bool Translating => Step == "translating";
+    /// <summary>The PC translates or translated this chapter: the steps start with it.</summary>
+    public bool Translation { get; init; }
     public int VoicesDone { get; init; }
     public int VoicesTotal { get; init; }
     public string? Figure { get; init; }

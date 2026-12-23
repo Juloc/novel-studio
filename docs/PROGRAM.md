@@ -84,7 +84,7 @@ with the address. The app reads it from `program/NovelStudioSpeaker.exe` beside 
 - The window has the look of base (raised buttons, plates, set-in fields, the accent of the app) in five states of the approved draft:
   connect, folder, setup, speaking, and problems in the same frame. The setup shows its three steps from the start (load the program
   parts, install them, load the voices) with their amounts, the whole in percent, the speed and the time left. Speaking shows the
-  chapter, the time left, the steps *Stimmen*, *Sätze* and *Zusammensetzen* with their counts, the sentence being spoken with who
+  chapter, the time left, the steps *Stimmen*, *Sätze* and *Zusammensetzen* with their counts (before them *Übersetzen* for a chapter this PC translates or translated; while it does, the window says *Übersetzt gerade* and counts lines), the sentence being spoken with who
   speaks it, and under *Danach* what comes next, each own chapter with *Jetzt sprechen* (`POST /first`); then the switches *pause for
   games* and *start with Windows*, and the folder. While a voice model is loaded, or main memory is short (how much is free and
   needed), a line says so. Another person's chapter is *Ein anderes Kapitel*, without title or text, and cannot be moved.

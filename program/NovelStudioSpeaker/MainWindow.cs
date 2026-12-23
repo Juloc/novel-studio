@@ -67,7 +67,7 @@ internal sealed class MainWindow : Window
     {
         _view = view;
         var layout = string.Join('|', view.Kind, ActualThemeVariant, _details, view.Setup is not null, view.Plan?.Refusal, view.Plan?.Path, view.Address,
-            view.Work is { } w ? $"{w.Chapter?.Chapter}/{w.Chapter?.Novel}/{w.Chapter?.Own}/{string.Join(',', w.Next)}/{w.Folder}/{w.Notice}" : "", view.Kind == ViewKind.Address ? view.Sentence : "");
+            view.Work is { } w ? $"{w.Chapter?.Chapter}/{w.Chapter?.Novel}/{w.Chapter?.Own}/{w.Chapter?.Translating}/{w.Chapter?.Translation}/{string.Join(',', w.Next)}/{w.Folder}/{w.Notice}" : "", view.Kind == ViewKind.Address ? view.Sentence : "");
         if (layout != _layout)
         {
             _layout = layout;
@@ -372,7 +372,7 @@ internal sealed class MainWindow : Window
         var p = P;
         var tag = v.Kind switch
         {
-            ViewKind.Speaking => _t.TagSpeaking, ViewKind.Ready => _t.TagReady, ViewKind.Paused => _t.TagPaused,
+            ViewKind.Speaking => work.Chapter?.Translating == true ? _t.TagTranslating : _t.TagSpeaking, ViewKind.Ready => _t.TagReady, ViewKind.Paused => _t.TagPaused,
             ViewKind.Offline => _t.TagOffline, ViewKind.Problem => _t.TagProblem, _ => _t.TagWaiting,
         };
         var time = Muted("");
@@ -387,7 +387,7 @@ internal sealed class MainWindow : Window
         };
         if (work.Chapter is { } chapter)
         {
-            first.Children.Add(Head(Glyph.Microphone, _t.Title(chapter.Chapter, chapter.Own), chapter.Novel));
+            first.Children.Add(Head(chapter.Translating ? Glyph.Globe : Glyph.Microphone, _t.Title(chapter.Chapter, chapter.Own), chapter.Novel));
             var bar = Ui.Bar(p);
             first.Children.Add(bar);
             _updates.Add(x =>
@@ -396,7 +396,7 @@ internal sealed class MainWindow : Window
                 Progress(bar, c.Total > 0 ? (double)c.Done / c.Total : 0);
                 time.Text = c.Minutes is { } minutes && x.Kind is ViewKind.Speaking ? _t.MinutesLeft(minutes) : "";
             });
-            first.Children.Add(Steps());
+            first.Children.Add(Steps(chapter.Translation));
             first.Children.Add(NowBox());
         }
         else first.Children.Add(Head(v.Glyph, v.Heading, v.Sentence));
@@ -410,7 +410,9 @@ internal sealed class MainWindow : Window
             foreach (var next in work.Next)
             {
                 var title = _t.Title(next.Chapter, next.Own);
-                var amount = next.Done > 0 ? _t.SentencesOpen(Math.Max(0, next.Total - next.Done)) : _t.SentenceCount(next.Total);
+                var left = Math.Max(0, next.Total - next.Done);
+                var amount = next.Step == "translating" ? next.Done > 0 ? _t.LinesOpen(left) : _t.LineCount(next.Total)
+                    : next.Done > 0 ? _t.SentencesOpen(left) : _t.SentenceCount(next.Total);
                 var words = Stack(0, Text(title, 15, FontWeight.SemiBold), Muted(next.Novel.Length > 0 ? $"{next.Novel} · {amount}" : amount));
                 if (next is { Own: true, Id: { } id })
                 {
@@ -459,28 +461,30 @@ internal sealed class MainWindow : Window
         page.Children.Add(open);
     }
 
-    // the three steps of a chapter: voices, sentences, putting together
-    private Control Steps()
+    // the steps of a chapter: voices, sentences, putting together; before them translating, for a chapter this PC translates
+    private Control Steps(bool translation)
     {
         var p = P;
         var list = new StackPanel { Spacing = 12 };
-        var names = new[] { _t.StepVoices, _t.StepSentences, _t.StepMix };
-        var rows = new (Border Badge, TextBlock Value)[3];
-        for (var i = 0; i < 3; i++)
+        string[] names = translation ? [_t.StepTranslate, _t.StepVoices, _t.StepSentences, _t.StepMix] : [_t.StepVoices, _t.StepSentences, _t.StepMix];
+        var first = translation ? 1 : 0;          // where the voices stand
+        var rows = new (Border Badge, TextBlock Value)[names.Length];
+        for (var i = 0; i < names.Length; i++)
         {
             var badge = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(11), VerticalAlignment = VerticalAlignment.Center };
             var value = Text("", 13.5, color: p.Text2, numbers: true);
             rows[i] = (badge, value);
             list.Children.Add(Row(12, 1, badge, Text(names[i], 15, FontWeight.SemiBold), value));
         }
-        var shown = new[] { -1, -1, -1 };
+        var shown = Enumerable.Repeat(-1, names.Length).ToArray();
         _updates.Add(x =>
         {
             if (x.Work?.Chapter is not { } c) return;
-            var at = c.Step == "voices" ? 0 : c.Step == "mixing" ? 2 : 1;
-            rows[0].Value.Text = c.VoicesTotal > 0 ? _t.Pieces(c.VoicesDone, c.VoicesTotal) : "";
-            rows[1].Value.Text = _t.Pieces(c.Done, c.Total);
-            for (var i = 0; i < 3; i++)
+            var at = c.Translating ? 0 : first + (c.Step == "voices" ? 0 : c.Step == "mixing" ? 2 : 1);
+            if (translation) rows[0].Value.Text = c.Translating ? _t.Lines(c.Done, c.Total) : "";
+            rows[first].Value.Text = !c.Translating && c.VoicesTotal > 0 ? _t.Pieces(c.VoicesDone, c.VoicesTotal) : "";
+            rows[first + 1].Value.Text = c.Translating ? "" : _t.Pieces(c.Done, c.Total);
+            for (var i = 0; i < names.Length; i++)
             {
                 var state = i < at ? 2 : i == at ? 1 : 0;
                 AutomationProperties.SetName(rows[i].Value, _t.StepName(names[i], rows[i].Value.Text ?? "", state == 2, state == 1));

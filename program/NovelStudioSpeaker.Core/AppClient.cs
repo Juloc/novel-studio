@@ -19,8 +19,10 @@ public sealed record NowChapter(string Novel, string Chapter, int Done, int Tota
 {
     public Guid? Id { get; init; }
     public bool Own { get; init; } = true;
-    /// <summary><c>voices</c>, <c>speaking</c> or <c>mixing</c>.</summary>
+    /// <summary><c>translating</c>, <c>voices</c>, <c>speaking</c> or <c>mixing</c>; while translating the numbers count lines. Of a chapter that waits next only <c>translating</c> is told.</summary>
     public string Step { get; init; } = "speaking";
+    /// <summary>The PC translates or translated this chapter.</summary>
+    public bool Translation { get; init; }
     public int VoicesDone { get; init; }
     public int VoicesTotal { get; init; }
     /// <summary>Who speaks the sentence <see cref="Number"/>; null for the narrator.</summary>
@@ -110,6 +112,7 @@ public sealed class AppClient : IDisposable
                     Id = Guid.TryParse(o["id"]?.ToString(), out var id) ? id : null,
                     Own = o["own"]?.GetValue<bool>() ?? true,
                     Step = o["step"]?.ToString() ?? "speaking",
+                    Translation = o["translation"]?.GetValue<bool>() ?? false,
                     VoicesDone = o["voices"]?["done"]?.GetValue<int>() ?? 0,
                     VoicesTotal = o["voices"]?["total"]?.GetValue<int>() ?? 0,
                     Figure = o["figure"] is { } figure ? Cut(figure) : null,

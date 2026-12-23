@@ -5,6 +5,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 ## 0.1.0-dev.8
 
 - A chapter in another language is now translated for free by the speaking program on your PC (Ollama with TranslateGemma). If you do not like it, "Mit Claude übersetzen" translates it again with Claude.
+- The speaking program shows the translation: "Übersetzt gerade" with the lines done.
 - A new setting "Übersetzen mit": "Mein PC, kostenlos" or "Claude, besser".
 - The heading of the figures no longer touches the notice above it.
 

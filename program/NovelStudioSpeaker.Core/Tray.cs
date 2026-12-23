@@ -44,7 +44,8 @@ public sealed record TrayView(TrayState State, int Percent, string Tooltip, stri
         if (state == TrayState.Paused) tooltip = head = t.PausedHeading;
         else if (state == TrayState.Working && chapter is not null)
         {
-            tooltip = $"{t.Title(chapter.Chapter, chapter.Own)} · {t.Sentences(chapter.Done, chapter.Total)} · {percent} %";
+            var amount = chapter.Translating ? $"{t.TagTranslating} · {t.Lines(chapter.Done, chapter.Total)}" : t.Sentences(chapter.Done, chapter.Total);
+            tooltip = $"{t.Title(chapter.Chapter, chapter.Own)} · {amount} · {percent} %";
             head = chapter.Minutes is { } minutes ? $"{tooltip} · {t.TrayLeft(minutes)}" : tooltip;
         }
         else

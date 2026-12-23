@@ -29,6 +29,14 @@ public class TrayTests
         Assert.Equal("Chapter 12 · Sentence 48 of 212 · 22 %", english.Head);
     }
 
+    [Fact]
+    public void A_translation_counts_its_lines()
+    {
+        var chapter = new Speaking("A novel", "12", 54, 180, null) { Step = "translating", Translation = true };
+        Assert.Equal("Kapitel 12 · Übersetzt gerade · Zeile 54 von 180 · 30 %", TrayView.Of(German, Of(German, ViewKind.Speaking, chapter), true, false).Head);
+        Assert.Equal("Chapter 12 · Translating · Line 54 of 180 · 30 %", TrayView.Of(English, Of(English, ViewKind.Speaking, chapter), true, false).Head);
+    }
+
     [Theory]
     [InlineData(ViewKind.Paused)]
     [InlineData(ViewKind.Game)]

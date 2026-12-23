@@ -28,6 +28,8 @@ public static class NovelStudioHost
         // the chapters are made by jobs; the worker on the PC comes through its own door (docs/PIPELINE.md)
         UsesJobs = true,
         Doors = [Studio.WorkerDoor.Door],
+        // the one right of the program on the PC, allowed by a person on base's consent page (docs/PROGRAM.md)
+        Connect = new ConnectOptions { Scopes = [new ConnectScope(Studio.Speakers.Scope, "connect.scope.speak")] },
         // the guided setup: what the installation needs once (the AI, large AI jobs, the program on the PC) and the person's own switch of the AI. Nothing of it stops the work: a chapter is read by the
         // narrator while the AI is off, and waits while the program on the PC is away.
         Setup =
@@ -36,8 +38,8 @@ public static class NovelStudioHost
                 async call => (await call.Run(call.Service<ReadAiState>(), default)) is { Ok: true } ai && ai.Value.Configured),
             new("ai-orders", new Localized("Allow large AI jobs", "Große KI-Aufträge erlauben"), new Localized("A whole chapter is one large job for the AI. Switch this on so that it may be done.", "Ein ganzes Kapitel ist für die KI ein großer Auftrag. Schalte das ein, damit sie ihn ausführen darf."), "/settings/worker", true,
                 async call => (await call.Service<SettingsStore>().GetInstanceAsync(call.Ct)).TryGetValue("ai.order_calls", out var calls) && calls != "0"),
-            new("speaker", new Localized("Start the speaking program", "Das Sprechprogramm starten"), new Localized("The sound is made by a program on a PC with a graphics card. Make its key and start it.", "Den Ton macht ein Programm auf einem PC mit Grafikkarte. Erzeuge seinen Schlüssel und starte es."), "/settings/worker", true,
-                async call => (await call.Run(call.Service<Studio.ReadWorkerKey>(), default)) is { Ok: true } key && key.Value.Seen is not null),
+            new("speaker", new Localized("Connect the speaking program", "Das Sprechprogramm verbinden"), new Localized("The sound is made by a program on a Windows PC with a graphics card. Download it, open it and allow the connection in the browser.", "Den Ton macht ein Programm auf einem Windows-PC mit Grafikkarte. Lade es herunter, öffne es und erlaube im Browser die Verbindung."), "/settings/worker", true,
+                async call => (await call.Run(call.Service<Studio.ReadSpeakers>(), default)) is { Ok: true } programs && programs.Value.Any(p => p.Seen is not null)),
             new("ai-on", new Localized("Switch the AI on for you", "Die KI für dich einschalten"), new Localized("Each person decides whether the AI may read their chapters.", "Jede Person entscheidet selbst, ob die KI ihre Kapitel lesen darf."), "/settings/ai", true,
                 async call => (await call.Run(call.Service<ReadAiState>(), default)) is { Ok: true } ai && ai.Value.Enabled)
             { Scope = SetupScope.Person, Permission = Studio.Words.WritePermission, Applies = async call => (await call.Run(call.Service<ReadAiState>(), default)) is { Ok: true } ai && ai.Value.Configured },
@@ -74,8 +76,11 @@ public static class NovelStudioHost
         app.MapBase();
         Studio.WorkerDoor.Map(app);
         Studio.SoundRoutes.Map(app);
+        Studio.ProgramRoutes.Map(app);
         // "your chapters moved on": the pages of a person ask again (ChapterNews publishes after the committed writes of the jobs and the worker)
         app.MapLiveStream("/api/live/chapters", Studio.Words.ReadPermission, caller => Studio.ChapterNews.Topic(caller.UserId));
+        // the page of the speaking program asks again when a program sends its state
+        app.MapLiveStream("/api/live/speakers", Studio.Words.WorkerPermission, _ => Studio.Speakers.Topic);
         return app;
     }
 
@@ -84,6 +89,8 @@ public static class NovelStudioHost
     {
         services.AddSingleton(new Studio.StudioFiles(Path.Combine(configuration["BASE_DATA"] ?? "data", "novel")));
         services.TryAddSingleton<Studio.IChapterAi, Studio.ChapterAi>();
+        // the program on the PC that the image carries beside the app (docs/PROGRAM.md); a build without it has none
+        services.TryAddSingleton(new Studio.SpeakerProgram(Path.Combine(AppContext.BaseDirectory, "program", "NovelStudioSpeaker.exe")));
         services.AddAiPurposes(Studio.ChapterAi.Purposes);
         services.AddSingleton<IJobHandler, Studio.SplitJob>();
         services.AddSingleton<IJobHandler, Studio.FiguresJob>();

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Base.Service;
 using Base.Web;
@@ -180,17 +181,51 @@ public sealed partial class StudioPagesTests
     }
 
     [Fact]
-    public async Task The_key_of_the_speaking_program_is_shown_once()
+    public async Task The_speaking_program_is_offered_then_listed_with_what_it_says()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await using var kit = await StudioKit.StartAsync(program: new SpeakerProgram(file));
+            var who = kit.Admin.Token;
+            await kit.SqlAsync("delete from connected_apps");
+            var page = await HtmlAsync(kit, "/settings/worker", who);
+            Assert.Contains("href=\"/settings/worker/program\"", page);
+            Assert.DoesNotContain("/revoke", page);
+
+            var (id, key) = await kit.ConnectAsync(47802);
+            async Task<string> Says(object state)
+            {
+                Assert.Equal(HttpStatusCode.NoContent, (await kit.DoorAsync(HttpMethod.Post, "/state", JsonContent.Create(state), key)).StatusCode);
+                return await HtmlAsync(kit, "/settings/worker", who);
+            }
+            page = await Says(new { name = "<b>worker.ready</b>", version = "1", phase = "setup", step = "models", done = 42, total = 100 });
+            Assert.Contains("&lt;b&gt;worker.ready&lt;/b&gt;", page);
+            Assert.Contains("42", page);
+            Assert.Contains($"/settings/connected-apps/{id}/revoke", page);
+            Assert.Contains("NVIDIA", await Says(new { name = "PC", version = "1", phase = "problem", code = "no_card" }));
+            await kit.SqlAsync("update speaking_programs set seen_at = now() - interval '1 hour'");
+            Assert.DoesNotContain("NVIDIA", await HtmlAsync(kit, "/settings/worker", who));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task A_build_without_the_program_says_so_on_the_page()
+    {
+        await using var kit = await StudioKit.StartAsync(program: new SpeakerProgram(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))));
+        await kit.SqlAsync("delete from connected_apps");
+        var page = await HtmlAsync(kit, "/settings/worker", kit.Admin.Token);
+        Assert.DoesNotContain("/settings/worker/program", page);
+    }
+
+    [Fact]
+    public async Task The_page_of_the_speaking_program_is_the_administrators()
     {
         await using var kit = await StudioKit.StartAsync();
         var who = kit.Admin.Token;
-        var made = await PostAsync(kit, "/settings/worker", "/settings/worker", who, ("do", "make"), (StepUpRule.ButtonField, MakeWorkerKey.Purpose));
-        Assert.Equal(HttpStatusCode.OK, made.StatusCode);
-        var key = Regex.Match(await made.Content.ReadAsStringAsync(), "nsw_[A-Za-z0-9_-]+").Value;
-        Assert.NotEmpty(key);
-        Assert.DoesNotContain("nsw_", await HtmlAsync(kit, "/settings/worker", who));
-        Assert.Equal(HttpStatusCode.NoContent, (await kit.TakeAsync(key)).StatusCode);
-        Assert.True((await kit.AsAsync(who, kit.Service<ReadWorkerKey>(), default)).Value.Lately);
+        Assert.Equal(HttpStatusCode.NoContent, (await kit.TakeAsync()).StatusCode);
+        Assert.True(Assert.Single((await kit.AsAsync(who, kit.Service<ReadSpeakers>(), default)).Value).Lately);
         Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync(kit, "/settings/worker", kit.Owner.Token)).StatusCode);
 
         // large AI jobs are allowed on the same page

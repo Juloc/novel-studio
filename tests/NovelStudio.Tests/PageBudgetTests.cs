@@ -39,7 +39,9 @@ public partial class PageBudgetTests
         var over = new List<string>();
         foreach (var route in routes)
         {
-            var response = await kit.Client.SendAsync(kit.Get(route, admin.Token));
+            // the consent page of the speaking program only answers to a link of the program (a made-up one here); without it, 400 is right
+            var asks = route == "/settings/worker/connect" ? "?app=PC&return=http%3A%2F%2F127.0.0.1%3A47800%2Fback&want=speak&state=state-made-up-0123456789&code_challenge=" + new string('a', 43) + "&code_challenge_method=S256" : "";
+            var response = await kit.Client.SendAsync(kit.Get(route + asks, admin.Token));
             if ((int)response.StatusCode is >= 300 and < 400 || response.StatusCode == HttpStatusCode.MethodNotAllowed) continue;       // an address that leads on, or only takes a form (a post): the walkthrough sees it
             Assert.True(response.StatusCode == HttpStatusCode.OK, $"{route} answered {(int)response.StatusCode}, not 200");       // a page that fails (5xx), or refuses an administrator, is red here
             asked++;

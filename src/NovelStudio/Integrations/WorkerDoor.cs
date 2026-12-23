@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Base.Accounts;
 using Base.Core;
 using Base.Service;
 using Base.Web;
@@ -7,7 +8,7 @@ using Npgsql;
 namespace NovelStudio.Studio;
 
 /// <summary>
-/// The door of the worker, <c>/api/worker/v1</c> (SEC-07): the worker proves itself with its key as a bearer token; no session, no cookie. The routes only read the request and write the answer,
+/// The door of the program on the PC, <c>/api/worker/v1</c> (SEC-07): it proves itself with the key of a connected app that holds the right <c>speak</c> (docs/PROGRAM.md); no session, no cookie. The routes only read the request and write the answer,
 /// what they do is in the services.
 /// </summary>
 public static class WorkerDoor
@@ -22,13 +23,12 @@ public static class WorkerDoor
 
     private static async ValueTask<bool> CheckAsync(HttpContext ctx)
     {
-        var header = ctx.Request.Headers.Authorization.ToString();
-        if (!header.StartsWith("Bearer ", StringComparison.Ordinal)) return false;
-        var (db, key) = (ctx.RequestServices.GetRequiredService<NpgsqlDataSource>(), header["Bearer ".Length..].Trim());
-        if (!await WorkerKeys.MatchesAsync(db, key, ctx.RequestAborted)) return false;
-        await WorkerKeys.SeenAsync(db, key, ctx.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), ctx.RequestAborted);
+        if (!await ctx.RequestServices.GetRequiredService<ConnectedApps>().PassAsync(ctx, Speakers.Scope)) return false;
+        await Speakers.SeenAsync(ctx.RequestServices.GetRequiredService<NpgsqlDataSource>(), ConnectedApps.Current(ctx)!.Id, ctx.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), ctx.RequestAborted);
         return true;
     }
+
+    private static readonly Error NoProgram = Error.NotFound("no_program", "This build of the app carries no program.");
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -62,6 +62,23 @@ public static class WorkerDoor
             {
                 await RefuseAsync(ctx, new Error(ErrorKind.TooLarge, "too_large", "The file is too large."));
             }
+        });
+        app.MapPost(Prefix + "/state", async (HttpContext ctx, PutSpeakerState service) =>
+        {
+            if (await BodyAsync<SpeakerReport>(ctx) is not { } input) return;
+            await NoContentAsync(ctx, await RunAsync(ctx, service, input with { App = ConnectedApps.Current(ctx)!.Id }));
+        });
+        app.MapGet(Prefix + "/program", async (HttpContext ctx, SpeakerProgram program, AppInfo info) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            if (await program.ReadAsync(ctx.RequestAborted) is not { } data) await RefuseAsync(ctx, NoProgram);
+            else await ctx.Response.WriteAsJsonAsync(new { version = info.Version, sha256 = data.Sha256, size = data.Size }, Json, ctx.RequestAborted);
+        });
+        app.MapGet(Prefix + "/program/file", async (HttpContext ctx, SpeakerProgram program) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            if (await program.ReadAsync(ctx.RequestAborted) is not { } data) await RefuseAsync(ctx, NoProgram);
+            else await Results.File(data.Path, "application/octet-stream", enableRangeProcessing: true).ExecuteAsync(ctx);
         });
         app.MapGet(Prefix + "/sounds/{hash}", async (HttpContext ctx, string hash, ReadWorkerSound service) =>
         {

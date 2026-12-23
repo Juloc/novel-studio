@@ -172,7 +172,9 @@ internal sealed class Instance : IDisposable
 
     public void Dispose()
     {
+        // called early when the program hands over to another one, and again at the end
         if (_owned) _mutex.ReleaseMutex();
+        _owned = false;
         _mutex.Dispose();
     }
 }

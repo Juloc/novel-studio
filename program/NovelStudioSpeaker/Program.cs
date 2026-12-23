@@ -23,6 +23,7 @@ internal static class Program
         var installation = new Installation(folders, testData is not null, texts);
         using var instance = new Instance(folders);
         var own = Environment.ProcessPath!;
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => new Log(folders.Logs).Write("crashed: " + e.ExceptionObject);
 
         if (Argument(args, "--pictures") is { } pictures) return Pictures.Make(pictures);
         if (args.Contains("--uninstall")) return Uninstall(folders, installation, instance, texts, args.Contains("--quiet") && testData is not null);
@@ -39,7 +40,7 @@ internal static class Program
             return 0;
         }
         Updater.Tidy(folders.Exe);
-        File.Delete(Path.Combine(folders.Cache, "update.exe"));
+        if (Directory.Exists(folders.Cache)) File.Delete(Path.Combine(folders.Cache, "update.exe"));
         installation.Register(Version);
         Run(folders, installation, instance, texts, address, args.Contains("--background"));
         return 0;

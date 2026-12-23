@@ -21,7 +21,7 @@ public sealed record Folders(string Data, string Install)
     {
         foreach (var folder in new[] { Python, Models, Cache, Logs, Worker })
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
-        foreach (var file in new[] { SettingsFile, KeyFile })
+        foreach (var file in new[] { SettingsFile, KeyFile }.Where(File.Exists))
             File.Delete(file);
         if (Directory.Exists(Data) && !Directory.EnumerateFileSystemEntries(Data).Any()) Directory.Delete(Data);
     }
@@ -74,5 +74,8 @@ public sealed class KeyStore(string file, IProtector protector)
         File.WriteAllBytes(file, protector.Protect(Encoding.UTF8.GetBytes(key)));
     }
 
-    public void Forget() => File.Delete(file);
+    public void Forget()
+    {
+        if (File.Exists(file)) File.Delete(file);       // Delete complains when the folder is not there yet
+    }
 }

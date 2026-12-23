@@ -45,7 +45,7 @@ public class ControllerTests : IDisposable
         return into.ToArray();
     }
 
-    private Controller Make()
+    private Controller Make(bool write = true)
     {
         var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(_python));
         var processes = new FakeProcesses(async (command, line, ct) =>
@@ -59,8 +59,7 @@ public class ControllerTests : IDisposable
             return 0;
         });
         // the files of the embedded lock are not fetched: the step counts as done
-        var done = new Setup(_temp.Folders, WorkerFiles.Write(_temp.Folders, "1.0"), new FakeMachine(), processes, new Downloader(_http), Sources.Public, new Log(_temp.Path));
-        Assert.False(done.Done);
+        if (write) Assert.False(new Setup(_temp.Folders, WorkerFiles.Write(_temp.Folders, "1.0"), new FakeMachine(), processes, new Downloader(_http), Sources.Public, new Log(_temp.Path)).Done);
         var services = new Services(new Scrambled(), new FakeMachine(), processes, new Downloader(_http, (_, _) => Task.CompletedTask),
             new Sources(new(_app.Url + "/python.zip", _python.Length, sha), new(_app.Url + "/pip.whl", _python.Length, sha)),
             url => { if (url.Contains("/settings/worker/connect", StringComparison.Ordinal)) _ = AllowAsync(url); },
@@ -87,6 +86,16 @@ public class ControllerTests : IDisposable
         File.WriteAllText(Path.Combine(_temp.Folders.Python, ".libraries"), Print(Path.Combine(workers, "requirements.lock")));
         Directory.CreateDirectory(_temp.Folders.Models);
         File.WriteAllText(Path.Combine(_temp.Folders.Models, ".fetched"), Print(Path.Combine(workers, "fetch.py")));
+    }
+
+    [Fact]
+    public void The_address_of_the_download_on_a_PC_that_has_nothing_yet()
+    {
+        var controller = Make(write: false);
+        controller.UseAddress(_app.Url);
+        controller.Start();
+        Assert.Equal(ViewKind.Start, controller.Current.Kind);
+        _temp.Folders.RemoveData();
     }
 
     [Fact]

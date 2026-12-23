@@ -67,11 +67,13 @@ public sealed class CreateChapter(Jobs jobs) : Service<NewChapter, Guid>
         var foreign = SourceLanguage.Differs(text, language);
         if (title.Length == 0) title = heading ?? "";
         var id = Ids.New();
-        await c.Tx.ExecAsync("""
-            insert into chapters (id, story_id, number, title, body, state, source_lines, title_from_text, story_from_text)
-            select $1, $2, coalesce(max(number), 0) + 1, case when $3 = '' then $5 || ' ' || (coalesce(max(number), 0) + 1) else $3 end, $4, $6, $7, $8, $9 from chapters where story_id = $2
+        await c.Tx.ExecAsync($"""
+            insert into chapters (id, story_id, number, title, body, state, source_lines, title_from_text, story_from_text, translate_by)
+            select $1, $2, coalesce(max(number), 0) + 1, case when $3 = '' then $5 || ' ' || (coalesce(max(number), 0) + 1) else $3 end, $4, $6, $7, $8, $9,
+              case when $7 > 0 then {TranslateWay.OfPerson("$10")} end
+            from chapters where story_id = $2
             """, c.Ct, id, story, title, text, language == "en" ? "Chapter" : "Kapitel",
-            foreign ? Words.Translating : Words.Splitting, foreign ? TranslateJob.Lines(text).Count : 0, titleFromText, storyFromText);
+            foreign ? Words.Translating : Words.Splitting, foreign ? TranslateJob.Lines(text).Count : 0, titleFromText, storyFromText, c.UserId);
         await jobs.QueueAsync(c.Tx, foreign ? TranslateJob.Name : SplitJob.Name, id.ToString("N"), ct: c.Ct);
         return id;
     }
@@ -136,6 +138,16 @@ public sealed record ChapterView(Guid Id, Guid Story, string StoryTitle, int Num
 
     /// <summary>The person's setting: a chapter with new figures waits.</summary>
     public bool Waits { get; init; } = true;
+
+    /// <summary>Who translates or translated it, <c>pc</c> or <c>claude</c>; null: it was never translated.</summary>
+    public string? TranslateBy { get; init; }
+
+    /// <summary>The text is the translation and the original is kept.</summary>
+    public bool HasOriginal { get; init; }
+
+    /// <summary>"Translate with Claude" is offered and allowed: the PC translated or translates it, and no job is working on it.</summary>
+    public bool CanUseClaude => TranslateBy == Words.ByPc && State is not (Words.Splitting or Words.Figures or Words.Labelling)
+        && (HasOriginal || State == Words.Translating || (State == Words.Failed && Error == TranslateJob.Failure));
 }
 
 /// <param name="Fresh">New in this chapter.</param>
@@ -162,19 +174,19 @@ public sealed class ReadChapter(TimeProvider clock, SettingRules rules) : Servic
               (count(p.id) filter (where p.kind <> 'narration'))::int, (count(p.id) filter (where p.kind <> 'narration' and p.ai_done))::int,
               (count(distinct p.figure_id))::int, (count(distinct p.figure_id) filter (where g.seed is not null))::int,
               (select max(j.run_after) from jobs j where j.kind in ('novel.translate', 'novel.split', 'novel.figures', 'novel.label') and j.key = replace(c.id::text, '-', '') and j.state = 'waiting' and j.run_after > $3),
-              exists (select 1 from worker_tasks t where t.story_id = s.id and t.state = 'leased' and t.lease_until > $3),
+              exists (select 1 from worker_tasks t where t.story_id = s.id and t.state = 'leased' and t.lease_until > $3 and (c.state <> 'translating' or t.chapter_id = c.id)),
               exists (select 1 from speaking_programs k join connected_apps a on a.id = k.app_id where a.revoked_at is null and 'speak' = any(a.scopes) and k.seen_at > $4 and coalesce(k.phase, 'ready') not in ('setup', 'problem')),
               (count(p.id) filter (where g.number > 0))::int,
               exists (select 1 from instance_settings i where i.key = 'ai.order_calls' and i.value::text <> '0'),
               c.source_lines, (select count(*)::int from jsonb_object_keys(c.translated)), s.language,
-              case when c.source is null and (c.labelled or c.state = 'failed') then left(c.body, $5) else '' end, c.figures_listed
+              case when c.source is null and (c.labelled or c.state = 'failed') then left(c.body, $5) else '' end, c.figures_listed, c.translate_by, c.source is not null
             from chapters c join stories s on s.id = c.story_id
             left join pieces p on p.chapter_id = c.id left join figures g on g.id = p.figure_id left join sounds n on n.story_id = s.id and n.hash = p.sound left join plays y on y.id = c.play_id
             where c.id = $2 and s.user_id = $1 group by c.id, s.id
             """, static r => new ChapterView(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetString(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7), r.IsDBNull(8) ? null : r.GetString(8),
                 r.GetInt32(9), r.GetInt32(10), r.GetInt32(11), r.GetInt32(12), r.IsDBNull(13) ? null : r.GetDouble(13),
                 r.GetInt32(14), r.GetInt32(15), r.GetInt32(16), r.GetInt32(17), r.IsDBNull(18) ? null : r.GetFieldValue<DateTimeOffset>(18), r.GetBoolean(19), r.GetBoolean(20), r.GetInt32(21), r.GetBoolean(22),
-                r.GetInt32(23), r.GetInt32(24), r.GetString(25), SourceLanguage.Differs(r.GetString(26), r.GetString(25))) { Listed = r.GetBoolean(27) }, c.UserId, c.In, now, now - Lately, SourceLanguage.Sample);
+                r.GetInt32(23), r.GetInt32(24), r.GetString(25), SourceLanguage.Differs(r.GetString(26), r.GetString(25))) { Listed = r.GetBoolean(27), TranslateBy = r.IsDBNull(28) ? null : r.GetString(28), HasOriginal = r.GetBoolean(29) }, c.UserId, c.In, now, now - Lately, SourceLanguage.Sample);
         var figures = batch.Add("""
             select f.id, f.name, f.sex, f.age, f.role, x.fresh, x.mentions, f.by_hand from chapter_figures x join figures f on f.id = x.figure_id join chapters c on c.id = x.chapter_id join stories s on s.id = c.story_id
             where c.id = $1 and s.user_id = $2 order by f.number

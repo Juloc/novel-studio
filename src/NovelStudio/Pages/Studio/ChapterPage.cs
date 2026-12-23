@@ -11,7 +11,7 @@ namespace NovelStudio.Studio;
 /// </summary>
 [Page("/chapters/{id:guid}", Words.ReadPermission)]
 public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, ReadAiState readAi, RestartAi restart, RetryChapter retry, TranslateChapter translate,
-    ConfirmFigures confirm, SaveSettings settings, TimeProvider clock) : Page
+    TranslateWithClaude claude, ConfirmFigures confirm, SaveSettings settings, TimeProvider clock) : Page
 {
     private const int PageSize = 60;
 
@@ -60,6 +60,7 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
             "ai" => (await c.Run(restart, id), "hint.ai_again"),
             "confirm" => (await c.Run(confirm, id), "hint.figures_go"),
             "translate" => (await c.Run(translate, id), "hint.translating"),
+            "claude" => (await c.Run(claude, id), "hint.translating"),
             _ => (await c.Run(retry, id), "hint.retry"),
         };
         return result.Ok ? PageResult.Redirect("/chapters/" + id, hint) : PageResult.From(result.Error!);
@@ -72,9 +73,17 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
         page.TitleOf(chapter.Title).SubOf(chapter.StoryTitle).Back("/").Layout("narrow stack");
         if (chapter.State == Words.Failed)
         {
-            var key = chapter.Error is "lost" or "job" or "translate" ? "failed." + chapter.Error : "failed.other";
+            var key = chapter.Error == "translate" && chapter.TranslateBy == Words.ByPc ? "failed.translate_pc"
+                : chapter.Error is "lost" or "job" or "translate" ? "failed." + chapter.Error : "failed.other";
             var parts = new List<IComponent> { Notice.Danger(new T(key)) };
-            if (_canWrite) parts.Add(new PostButton(here, "chapter.retry") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Refresh, Fields = [("do", "retry")] });
+            if (_canWrite)
+            {
+                IComponent again = new PostButton(here, "chapter.retry") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Refresh, Fields = [("do", "retry")] };
+                // a translation the PC could not do can go to Claude instead
+                if (chapter.Error == TranslateJob.Failure && chapter.CanUseClaude)
+                    again = new El(Tag.Div, again, new PostButton(here, "translate.with_claude") { Kind = ButtonKind.Tonal, Mini = false, IconName = "spark", Fields = [("do", "claude")] }).Class("cluster");
+                parts.Add(again);
+            }
             page.Add(new Card("chapter.failed", new El(Tag.Div, [.. parts]).Class("stack")));
         }
         else if (Show.Running(chapter.State))
@@ -86,7 +95,11 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
         if (chapter.Foreign && _canWrite && chapter.Error != "translate")          // there "try again" translates
             page.Add(new Card(null, new El(Tag.Div, Notice.Warn(new T("translate.foreign")),
                 new El(Tag.Div, new PostButton(here, "translate.button_" + chapter.Language) { Kind = ButtonKind.Primary, Mini = false, IconName = "spark", Fields = [("do", "translate")] }).Class("cluster")).Class("stack")));
-        if (chapter.PlaySeconds is null) AiNotice(page, here);
+        if (chapter.PlaySeconds is null)
+        {
+            if (!Show.Running(chapter.State) && Translation.Of(chapter, _canWrite) is { } translation) page.Add(translation);
+            AiNotice(page, here);
+        }
         if (chapter.PlaySeconds is { } seconds)
         {
             var src = "/studio/chapters/" + chapter.Id + "/play";
@@ -94,6 +107,7 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
                 new Muted(new Written((ref Html h, object? _) => h.T("chapter.length", ("length", Show.Length(seconds))))),
                 MediaPlayer.Audio(src, chapter.Title),
                 new El(Tag.Div, new LinkButton(src + "?download=1", "common.download", ButtonKind.Tonal) { IconName = "download" }).Class("cluster")).Class("stack")));
+            if (!Show.Running(chapter.State) && Translation.Of(chapter, _canWrite) is { } by) page.Add(by);
             AiNotice(page, here);
             if (chapter.Listed && !Show.Running(chapter.State)) page.Add(FigureCheck.Of(chapter, _canWrite, Form));
             if (chapter.WrongSound > 0) page.Add(Notice.Warn(new Written((ref Html h, object? _) => h.Plural("chapter.wrong_sound", chapter.WrongSound))));

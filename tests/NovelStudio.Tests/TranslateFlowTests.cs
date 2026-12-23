@@ -24,7 +24,7 @@ public sealed class TranslateFlowTests
     public async Task A_Japanese_text_becomes_German_pieces_with_speakers_and_keeps_the_original()
     {
         var ai = Translator();
-        await using var kit = await StudioKit.StartAsync(ai);
+        await using var kit = await StudioKit.StartAsync(ai, claude: true);
         var chapter = await PasteAsync(kit);
         var queued = await kit.ReadAsync(chapter);
         Assert.Equal((Words.Translating, 4, 0), (queued.State, queued.ToTranslate, queued.Translated));
@@ -46,7 +46,7 @@ public sealed class TranslateFlowTests
     public async Task A_German_text_takes_no_detour()
     {
         var ai = Translator();
-        await using var kit = await StudioKit.StartAsync(ai);
+        await using var kit = await StudioKit.StartAsync(ai, claude: true);
         var chapter = await PasteAsync(kit, StudioKit.Text);
         Assert.Equal((Words.Splitting, 0), ((await kit.ReadAsync(chapter)).State, (await kit.ReadAsync(chapter)).ToTranslate));
         await kit.RunJobsAsync();
@@ -58,7 +58,7 @@ public sealed class TranslateFlowTests
     {
         var ai = Translator();
         ai.German.Remove(4);
-        await using var kit = await StudioKit.StartAsync(ai);
+        await using var kit = await StudioKit.StartAsync(ai, claude: true);
         var chapter = await PasteAsync(kit);
         await kit.RunJobsAsync();
         var failed = await kit.ReadAsync(chapter);
@@ -77,7 +77,7 @@ public sealed class TranslateFlowTests
     [Fact]
     public async Task With_the_AI_off_a_foreign_text_is_not_spoken()
     {
-        await using var kit = await StudioKit.StartAsync();          // the real one: a new person has the AI off
+        await using var kit = await StudioKit.StartAsync(claude: true);          // the real one: a new person has the AI off
         var chapter = await PasteAsync(kit);
         await kit.RunJobsAsync();
         var view = await kit.ReadAsync(chapter);
@@ -89,7 +89,7 @@ public sealed class TranslateFlowTests
     public async Task An_older_chapter_split_from_a_foreign_text_can_be_translated_by_its_owner_only()
     {
         var ai = Translator();
-        await using var kit = await StudioKit.StartAsync(ai);
+        await using var kit = await StudioKit.StartAsync(ai, claude: true);
         var chapter = await kit.CreateAsync();          // a title the person typed
         await kit.RunJobsAsync();
         await kit.WorkAsync();
@@ -121,7 +121,7 @@ public sealed class TranslateFlowTests
     public async Task Figures_another_chapter_uses_stay()
     {
         var ai = Translator();
-        await using var kit = await StudioKit.StartAsync(ai);
+        await using var kit = await StudioKit.StartAsync(ai, claude: true);
         var first = await kit.CreateAsync();
         await kit.RunJobsAsync();
         var story = (await kit.ReadAsync(first)).Story;

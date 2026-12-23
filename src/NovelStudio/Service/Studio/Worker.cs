@@ -44,14 +44,17 @@ public sealed class TakeTask(NpgsqlDataSource db, TimeProvider clock, ChapterNew
     public override ServiceInfo Info => ServiceInfo.Door(Op.Execute);
 
     protected override Error? Validate(TakeRequest input) =>
-        input.Kinds is { Length: > 0 and <= 10 } kinds && kinds.All(k => Words.TaskKinds.Contains(k)) && (input.Worker?.Length ?? 0) <= 100 ? null : Error.Invalid("invalid", "The kinds are clip, speak and mix.");
+        input.Kinds is { Length: > 0 and <= 10 } kinds && kinds.All(k => Words.TaskKinds.Contains(k)) && (input.Worker?.Length ?? 0) <= 100 ? null : Error.Invalid("invalid", "The kinds are translate, clip, speak and mix.");
 
     protected override async ValueTask<Result<TakenTask?>> Run(Call<TakeRequest> c)
     {
         await using var tx = await SqlTx.BeginAsync(db, c.Ct);
         var now = clock.GetUtcNow();
         // a task that was lost again and again (a worker that dies on it) is given up
-        var lost = await tx.QueryAsync("update worker_tasks set state = 'failed', error = 'lost', lease = null where state = 'leased' and lease_until <= $1 and takes >= $2 returning story_id", static r => r.GetGuid(0), c.Ct, now, WorkerRules.MostTakes);
+        var given = await tx.QueryAsync("update worker_tasks set state = 'failed', error = 'lost', lease = null where state = 'leased' and lease_until <= $1 and takes >= $2 returning story_id, kind, chapter_id",
+            static r => (Story: r.GetGuid(0), Kind: r.GetString(1), Chapter: r.GetGuid(2)), c.Ct, now, WorkerRules.MostTakes);
+        foreach (var task in given.Where(t => t.Kind == Words.Translate)) await PcTranslation.FailAsync(tx, task.Chapter, c.Ct);
+        var lost = given.Select(t => t.Story).ToList();
         foreach (var story in lost.Distinct()) await Planner.AdvanceAsync(tx, story, c.Ct);
         var lease = Ids.New();
         var taken = await tx.QueryAsync($"""
@@ -60,13 +63,15 @@ public sealed class TakeTask(NpgsqlDataSource db, TimeProvider clock, ChapterNew
               select t.id from worker_tasks t join chapters c on c.id = t.chapter_id
               where t.kind = any($4) and (t.state = 'waiting' or (t.state = 'leased' and t.lease_until <= $5))
               order by {Speaking.Order("t", "c")} limit 1 for update of t skip locked)
-            returning kind, input::text
-            """, static r => (Kind: r.GetString(0), Input: r.GetString(1)), c.Ct, lease, now.AddSeconds(WorkerRules.LeaseSeconds), c.In.Worker ?? "", c.In.Kinds!, now, c.In.App);
+            returning kind, input::text, story_id
+            """, static r => (Kind: r.GetString(0), Input: r.GetString(1), Story: r.GetGuid(2)), c.Ct, lease, now.AddSeconds(WorkerRules.LeaseSeconds), c.In.Worker ?? "", c.In.Kinds!, now, c.In.App);
         await tx.CommitAsync(c.Ct);
         foreach (var story in lost.Distinct()) await news.TellAsync(story, c.Ct);
         if (taken.Count == 0) return (TakenTask?)null;
         // the page of the speaking program shows which chapter it is and how far
         live.PublishRegion(Speakers.Topic, Speakers.Region);
+        // the page of a chapter the PC translates says from here on that it does
+        if (taken[0].Kind == Words.Translate) await news.TellAsync(taken[0].Story, c.Ct);
         using var input = JsonDocument.Parse(taken[0].Input);
         return new TakenTask(lease, taken[0].Kind, WorkerRules.LeaseSeconds, input.RootElement.Clone());
     }
@@ -150,7 +155,7 @@ public sealed class PutTaskFile(NpgsqlDataSource db, TimeProvider clock, StudioF
 public sealed record DoneRequest(Guid Task, JsonElement Output);
 
 /// <summary>The task is done: the output is stored and the chapter goes on.</summary>
-public sealed class FinishTask(NpgsqlDataSource db, TimeProvider clock, StudioFiles files, ChapterNews news) : Service<DoneRequest, None>
+public sealed class FinishTask(NpgsqlDataSource db, TimeProvider clock, StudioFiles files, ChapterNews news, Jobs jobs) : Service<DoneRequest, None>
 {
     public override ServiceInfo Info => ServiceInfo.Door(Op.Execute);
 
@@ -160,7 +165,9 @@ public sealed class FinishTask(NpgsqlDataSource db, TimeProvider clock, StudioFi
     {
         await using var tx = await SqlTx.BeginAsync(db, c.Ct);
         if (await WorkerRules.LockHeldAsync(tx, c.In.Task, clock.GetUtcNow(), c.Ct) is not { } task) return WorkerRules.Gone;
-        var stored = await TaskResults.StoreAsync(tx, files, task, c.In.Output, c.Ct);
+        var stored = task.Kind == Words.Translate
+            ? await PcTranslation.StoreAsync(tx, jobs, task, c.In.Output, c.Ct)
+            : await TaskResults.StoreAsync(tx, files, task, c.In.Output, c.Ct);
         if (!stored.Ok) return stored.Error!;
         await tx.ExecAsync("delete from worker_tasks where id = $1", c.Ct, task.Id);
         // a clip is the story's: every chapter of it may go on
@@ -186,9 +193,10 @@ public sealed class FailTask(NpgsqlDataSource db, TimeProvider clock, ChapterNew
         await using var tx = await SqlTx.BeginAsync(db, c.Ct);
         if (await WorkerRules.LockHeldAsync(tx, c.In.Task, clock.GetUtcNow(), c.Ct) is not { } task) return WorkerRules.Gone;
         var code = new string([.. (c.In.Code ?? "").Where(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-' or '.').Take(40)]);
-        await tx.ExecAsync("""
-            update worker_tasks set failures = failures + 1, state = case when failures + 1 >= $2 then 'failed' else 'waiting' end, takes = 0, lease = null, lease_until = null, error = $3 where id = $1
-            """, c.Ct, task.Id, WorkerRules.MostFailures, code.Length == 0 ? "worker" : code);
+        var state = await tx.QueryAsync("""
+            update worker_tasks set failures = failures + 1, state = case when failures + 1 >= $2 then 'failed' else 'waiting' end, takes = 0, lease = null, lease_until = null, error = $3 where id = $1 returning state
+            """, static r => r.GetString(0), c.Ct, task.Id, WorkerRules.MostFailures, code.Length == 0 ? "worker" : code);
+        if (task.Kind == Words.Translate && state[0] == "failed") await PcTranslation.FailAsync(tx, task.Chapter, c.Ct);
         await Planner.AdvanceAsync(tx, task.Story, c.Ct, task.Kind == Words.Clip ? null : task.Chapter);
         await tx.CommitAsync(c.Ct);
         await news.TellAsync(task.Story, c.Ct);

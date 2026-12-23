@@ -28,7 +28,8 @@ public static class NovelStudioHost
         // the chapters are made by jobs; the worker on the PC comes through its own door (docs/PIPELINE.md)
         UsesJobs = true,
         // each person: a chapter with new figures waits for them (on by default)
-        Settings = [SettingRule.Bool(Studio.Words.WaitSetting, SettingScope.Person)],
+        // and who translates a chapter in another language: the program on their PC (free, the default) or the AI
+        Settings = [SettingRule.Bool(Studio.Words.WaitSetting, SettingScope.Person), SettingRule.OneOf(Studio.Words.TranslateSetting, SettingScope.Person, Studio.Words.ByPc, Studio.Words.ByClaude)],
         Doors = [Studio.WorkerDoor.Door],
         // the one right of the program on the PC, allowed by a person on base's consent page (docs/PROGRAM.md)
         Connect = new ConnectOptions { Scopes = [new ConnectScope(Studio.Speakers.Scope, "connect.scope.speak")] },

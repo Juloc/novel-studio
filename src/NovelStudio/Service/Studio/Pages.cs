@@ -1,6 +1,7 @@
 using Base.Core;
 using Base.Service;
 using Base.Web;
+using Base.Web.Settings;
 
 namespace NovelStudio.Studio;
 
@@ -73,12 +74,27 @@ public sealed class RetryChapter(Jobs jobs) : Service<Guid, None>
             await c.Tx.ExecAsync("delete from pieces where chapter_id = $1", c.Ct, c.In);
             // a text that is still foreign is translated first; finished lines are kept
             var foreign = SourceLanguage.Differs(chapter.Sample, chapter.Language);
-            if (foreign) await TranslateChapter.CountLinesAsync(c.Tx, c.In, c.Ct);
+            if (foreign)
+            {
+                await TranslateChapter.CountLinesAsync(c.Tx, c.In, c.Ct);
+                // the way it was started with stays; a chapter that was never translated takes the person's
+                await c.Tx.ExecAsync($"update chapters set translate_by = coalesce(translate_by, {TranslateWay.OfPerson("$2")}) where id = $1", c.Ct, c.In, c.UserId);
+            }
             await c.Tx.ExecAsync("update chapters set state = $2, ai = 'pending', ai_note = null, order_id = null, figures_done = false where id = $1", c.Ct, c.In, foreign ? Words.Translating : Words.Splitting);
             await jobs.QueueAsync(c.Tx, foreign ? TranslateJob.Name : SplitJob.Name, c.In.ToString("N"), ct: c.Ct);
         }
         return default(None);
     }
+}
+
+/// <summary>The person's setting "translate with", for the settings page.</summary>
+[NoTool("a person's own settings are changed on the settings page")]
+public sealed class ReadTranslateWith(SettingRules rules) : Service<None, string>
+{
+    public override ServiceInfo Info => new(Op.Read, Permissions.Session);
+
+    protected override async ValueTask<Result<string>> Run(Call<None> c) =>
+        (await c.Sql.PersonAsync(rules, c.UserId, c.Ct)).GetValueOrDefault(Words.TranslateSetting) == $"\"{Words.ByClaude}\"" ? Words.ByClaude : Words.ByPc;
 }
 
 /// <summary>What the page of one piece needs: the piece, the figures that may say it and its chapter.</summary>

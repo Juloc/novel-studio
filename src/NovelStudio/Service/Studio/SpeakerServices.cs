@@ -10,7 +10,7 @@ namespace NovelStudio.Studio;
 public sealed record PartAmount(long? Done, long? Total);
 
 /// <summary>The chapter a program speaks now; its name and address only for the person it belongs to (else null).</summary>
-public sealed record SpokenChapter(Guid? Id, string? Title, string? Story, int Done, int Total);
+public sealed record SpokenChapter(Guid? Id, string? Title, string? Story, int Done, int Total, bool Translating = false);
 
 /// <summary>A connected program on a PC and what it last said; <see cref="Seen"/> is null while it has not asked yet, the rest of its report while it has not sent one.</summary>
 /// <param name="Parts">Done and total of libraries, install and models (six numbers); null outside the setup and from an older program.</param>
@@ -31,14 +31,14 @@ public sealed class ReadSpeakers(TimeProvider clock) : Service<None, IReadOnlyLi
         var rows = await c.Sql.QueryAsync($"""
             select a.id, coalesce(p.name, a.name), p.phase, p.step, p.done, p.total, p.code, p.seen_at, p.parts, p.percent, p.speed, p.left_seconds,
               w.id is not null, case when w.user_id = $2 then w.id end, case when w.user_id = $2 then w.title end, case when w.user_id = $2 then w.novel end, coalesce(n.done, 0), coalesce(n.total, 0),
-              exists (select 1 from chapters h join stories o on o.id = h.story_id where o.user_id = $2)
+              exists (select 1 from chapters h join stories o on o.id = h.story_id where o.user_id = $2), coalesce(n.translating, false)
             from connected_apps a left join speaking_programs p on p.app_id = a.id
             left join lateral {Speaking.Current("a.id", "$3")} w on true left join lateral {Speaking.Count("w")} n on true
             where a.revoked_at is null and $1 = any(a.scopes) order by a.linked_at limit 50
             """, r => new SpeakingProgram(r.GetGuid(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetInt64(4),
                 r.IsDBNull(5) ? null : r.GetInt64(5), r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : r.GetFieldValue<DateTimeOffset>(7), !r.IsDBNull(7) && r.GetFieldValue<DateTimeOffset>(7) > since,
                 r.IsDBNull(8) ? null : r.GetFieldValue<long[]>(8), r.IsDBNull(9) ? null : r.GetInt32(9), r.IsDBNull(10) ? null : r.GetInt64(10), r.IsDBNull(11) ? null : r.GetInt64(11),
-                r.GetBoolean(12) ? new SpokenChapter(r.IsDBNull(13) ? null : r.GetGuid(13), r.IsDBNull(14) ? null : r.GetString(14), r.IsDBNull(15) ? null : r.GetString(15), r.GetInt32(16), r.GetInt32(17)) : null,
+                r.GetBoolean(12) ? new SpokenChapter(r.IsDBNull(13) ? null : r.GetGuid(13), r.IsDBNull(14) ? null : r.GetString(14), r.IsDBNull(15) ? null : r.GetString(15), r.GetInt32(16), r.GetInt32(17), r.GetBoolean(19)) : null,
                 r.GetBoolean(18)),
             c.Ct, Speakers.Scope, c.UserId, now);
         return rows.ToList();

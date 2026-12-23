@@ -29,6 +29,15 @@ def _torch():
     return torch
 
 
+def leave_tokenizers():
+    """transformers 4.57 looks up on the internet whether a tokenizer is one of Mistral's, to repair it. Offline that ends
+    the load; and from a folder it "repairs" the one of Qwen3-TTS, which then reads text differently and speaks differently.
+    None of the models here is Mistral's, so the tokenizers stay as they are."""
+    from transformers import PreTrainedTokenizerBase
+    if hasattr(PreTrainedTokenizerBase, "_patch_mistral_regex"):
+        PreTrainedTokenizerBase._patch_mistral_regex = classmethod(lambda cls, tokenizer, *args, **kwargs: tokenizer)
+
+
 class Card:
     """What is on the card: one voice model (VoiceDesign or Base) and, beside it, the listener. When the card is too
     full for both, they take turns until the worker is idle and lets go of everything."""
@@ -140,6 +149,7 @@ class Card:
     def _libraries(self):
         import torch  # noqa: F401
         import transformers  # noqa: F401
+        leave_tokenizers()
 
     def _load(self, name):
         torch = _torch()

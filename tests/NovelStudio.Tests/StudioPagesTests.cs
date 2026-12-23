@@ -94,6 +94,8 @@ public sealed partial class StudioPagesTests
         Assert.Contains("Mit Claude übersetzen", done);
 
         Assert.Contains("Übersetzen mit", await HtmlAsync(kit, "/settings/translation", who));
+        // a settings area, not a place to work in: the list of the settings leads there
+        Assert.Contains("href=\"/settings/translation\"", await HtmlAsync(kit, "/settings", who));
         var saved = await PostAsync(kit, "/settings/translation", "/settings/translation", who, ("translate_with", "claude"));
         Assert.True((int)saved.StatusCode is 302 or 303);
         Assert.Equal("\"claude\"", await kit.SqlAsync<string>("select value::text from user_settings where user_id = $1 and key = 'translate_with'", kit.Owner.Id));

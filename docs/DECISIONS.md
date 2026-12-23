@@ -23,3 +23,7 @@
 - 2026-12-23: The prototype is not part of the repository any more. *Why:* its help text and defaults name figures of a published novel, and the app shares no code with it.
 - 2026-12-23: The app goes into the store (`store/install.json`) and uses the shared database there; GitHub builds the image from a version tag (`release.yml`). *Why:* an install from the store connects sign-in and AI by itself.
 - 2026-12-23: The repository is public and starts with a history of its own. *Why:* the store reads public repositories, and the older history holds the prototype with names from a published novel.
+
+- **The program on the PC connects through base's connect protocol, not with a key a person copies** (2026-12-23). The owner wants to download, open, click Connect, done. The protocol exists and is checked (one-time code, PKCE, loopback return); the old key page goes, nobody uses it. See [PROGRAM.md](PROGRAM.md).
+- **The program is carried by the app's own image, not fetched from GitHub** (2026-12-23). So the name of the file can say which app it belongs to, and app, program and worker are always the same version.
+- **.NET Windows Forms, self-contained** (2026-12-23). The same language and tools as the app, builds on Linux with the image, needs nothing installed on the PC. It costs about 60 MB in the image.

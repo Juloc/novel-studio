@@ -11,6 +11,8 @@ public class ControllerTests : IDisposable
     private readonly FakeServer _app;
     private readonly List<ViewKind> _seen = [];
     private readonly TaskCompletionSource _worker = new();
+    // made once: a zip carries the time, and its hash is compared
+    private readonly byte[] _python = Zip("python.exe");
     private Action<string>? _say;
     private Command? _workerCommand;
     private int _state = 204;
@@ -18,13 +20,12 @@ public class ControllerTests : IDisposable
 
     public ControllerTests()
     {
-        var python = Zip("python.exe");
         _app = new FakeServer(a => a.Path switch
         {
             "/api/connect/token" => Answer.Json("""{"key":"cak_thekeythekeythekey"}"""),
             "/api/connect/me" => new Answer(204),
             "/api/worker/v1/state" => new Answer(_state),
-            "/python.zip" or "/pip.whl" => _missing ? new Answer(404) : new Answer(200, python),
+            "/python.zip" or "/pip.whl" => _missing ? new Answer(404) : new Answer(200, _python),
             _ => new Answer(404),
         });
     }
@@ -46,8 +47,7 @@ public class ControllerTests : IDisposable
 
     private Controller Make()
     {
-        var python = Zip("python.exe");
-        var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(python));
+        var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(_python));
         var processes = new FakeProcesses(async (command, line, ct) =>
         {
             if (!command.Arguments.Contains("--events")) return 0;
@@ -62,7 +62,7 @@ public class ControllerTests : IDisposable
         var done = new Setup(_temp.Folders, WorkerFiles.Write(_temp.Folders, "1.0"), new FakeMachine(), processes, new Downloader(_http), Sources.Public, new Log(_temp.Path));
         Assert.False(done.Done);
         var services = new Services(new Scrambled(), new FakeMachine(), processes, new Downloader(_http, (_, _) => Task.CompletedTask),
-            new Sources(new(_app.Url + "/python.zip", python.Length, sha), new(_app.Url + "/pip.whl", python.Length, sha)),
+            new Sources(new(_app.Url + "/python.zip", _python.Length, sha), new(_app.Url + "/pip.whl", _python.Length, sha)),
             url => { if (url.Contains("/settings/worker/connect", StringComparison.Ordinal)) _ = AllowAsync(url); },
             on => _autostart = on, address => new AppClient(address));
         var controller = new Controller(_temp.Folders, services, new Texts(true), new Log(_temp.Folders.Logs), "My PC!", "1.0", Path.Combine(_temp.Path, "none.exe"));
@@ -81,8 +81,7 @@ public class ControllerTests : IDisposable
         var workers = WorkerFiles.Write(_temp.Folders, "1.0");
         Directory.CreateDirectory(_temp.Folders.Python);
         File.WriteAllText(Path.Combine(_temp.Folders.Python, "python.exe"), "");
-        var python = Zip("python.exe");
-        var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(python));
+        var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(_python));
         File.WriteAllText(Path.Combine(_temp.Folders.Python, ".python"), sha + sha);
         static string Print(string file) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
         File.WriteAllText(Path.Combine(_temp.Folders.Python, ".libraries"), Print(Path.Combine(workers, "requirements.lock")));

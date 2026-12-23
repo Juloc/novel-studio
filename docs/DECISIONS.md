@@ -32,3 +32,4 @@
 - **A folder is chosen, not a drive** (the owner, 2026-12-23). In a folder that already holds something the program makes one of its own, because it sets rights on it and deletes it when it is uninstalled.
 - **The browser goes back to the app after Allow** (the owner, 2026-12-23). A page the program did not open by script cannot close itself, so the bare "you can close this window" was a dead end.
 - **Up to 4 connections, and the voices load while the libraries are installed** (2026-12-23). Measured on the owner's PC: one connection to the hub 3 to 53 MB/s, four 66 to 70, eight hardly more.
+- **The page of the speaking program is built from base's own parts** (number tiles, meter, rows), with no styles of its own (2026-12-23). The steps have icons where the draft had numbers. It names only the chapters of the person who looks: stories belong to their person, even for the administrator.

@@ -199,6 +199,7 @@ public sealed partial class StudioPagesTests
                 Assert.Equal(HttpStatusCode.NoContent, (await kit.DoorAsync(HttpMethod.Post, "/state", JsonContent.Create(state), key)).StatusCode);
                 return await HtmlAsync(kit, "/settings/worker", who);
             }
+            // a program of an older version names one step and its amount
             page = await Says(new { name = "<b>worker.ready</b>", version = "1", phase = "setup", step = "models", done = 42, total = 100 });
             Assert.Contains("&lt;b&gt;worker.ready&lt;/b&gt;", page);
             Assert.Contains("42", page);
@@ -206,6 +207,61 @@ public sealed partial class StudioPagesTests
             Assert.Contains("NVIDIA", await Says(new { name = "PC", version = "1", phase = "problem", code = "no_card" }));
             await kit.SqlAsync("update speaking_programs set seen_at = now() - interval '1 hour'");
             Assert.DoesNotContain("NVIDIA", await HtmlAsync(kit, "/settings/worker", who));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task The_page_shows_each_phase_of_a_connected_program()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await using var kit = await StudioKit.StartAsync(ai: new StandInAi(), program: new SpeakerProgram(file));
+            var who = kit.Admin.Token;
+            await kit.SqlAsync("delete from connected_apps");
+            var (id, key) = await kit.ConnectAsync(47802);
+            async Task<string> Says(object state)
+            {
+                Assert.Equal(HttpStatusCode.NoContent, (await kit.DoorAsync(HttpMethod.Post, "/state", JsonContent.Create(state), key)).StatusCode);
+                return WebUtility.HtmlDecode(await HtmlAsync(kit, "/settings/worker", who));
+            }
+            object Phase(string phase) => new { name = "PC", version = "1", phase };
+
+            // connected, nothing said yet
+            var page = WebUtility.HtmlDecode(await HtmlAsync(kit, "/settings/worker", who));
+            Assert.Contains("Wähle dort den Ordner", page);
+            Assert.Contains("PC trennen", page);
+
+            var parts = new { libraries = new { done = 3_100_000_000, total = 3_100_000_000 }, install = new { done = 12, total = 47 }, models = new { done = 1_200_000_000, total = 10_700_000_000 } };
+            page = await Says(new { name = "PC", version = "1", phase = "setup", parts, percent = 42, speed = 64_000_000, left = 450 });
+            foreach (var text in new[] { "42", "64", "MB/s", "8", "Min.", "Programmteile laden", "Programmteile einbauen", "Stimmen laden", "12 von 47", "1,2", "11", "fertig", "läuft" })
+                Assert.Contains(text, page);
+            Assert.DoesNotContain("/chapters/new", page);
+
+            page = await Says(Phase("ready"));
+            Assert.Contains("Erstes Kapitel einfügen", page);
+            Assert.Contains("href=\"/chapters/new\"", page);
+            Assert.DoesNotContain("Programmteile", page);
+            var own = (await kit.AsAsync(who, kit.Service<CreateChapter>(), new NewChapter("Das eigene Kapitel", StudioKit.Text, StoryTitle: "Eigene Geschichte"))).Value;
+            Assert.Contains("Neues Kapitel einfügen", await Says(Phase("ready")));
+
+            // another person's chapter is spoken: how far it is, but not its name
+            await kit.CreateAsync();
+            await kit.RunJobsAsync();
+            await kit.SqlAsync("delete from worker_tasks where chapter_id = $1", own);
+            Assert.Equal(HttpStatusCode.OK, (await kit.TakeAsync(key)).StatusCode);
+            page = await Says(Phase("working"));
+            Assert.Contains("Ein Kapitel", page);
+            Assert.Matches("Satz 0 von [1-9]", page);
+            Assert.DoesNotContain("Die Brücke", page);
+            // the same chapter, when it is the person's own
+            await kit.SqlAsync("update stories set user_id = $1", kit.Admin.Id);
+            page = WebUtility.HtmlDecode(await HtmlAsync(kit, "/settings/worker", who));
+            Assert.Contains("Die Brücke", page);
+            Assert.Contains("Kapitel 1</a>", page);
+
+            Assert.Contains("Wartet", await Says(Phase("waiting")));
         }
         finally { File.Delete(file); }
     }

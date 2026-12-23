@@ -149,4 +149,19 @@ public sealed class StudioLogicTests
         static Piece P(int paragraph, bool brk = false) => new(Guid.Empty, 1, "narration", paragraph, brk, "x", null, "calm", true, false, null, false, false, false, 0, null);
         Assert.Equal((250, 550, 1400, 0), (Voices.Pause(P(1), P(1)), Voices.Pause(P(1), P(2)), Voices.Pause(P(1, true), P(2)), Voices.Pause(P(1, true), null)));
     }
+
+    [Fact]
+    public void The_three_steps_of_the_setup_say_which_run_and_which_are_done()
+    {
+        static string Of(params long[] parts) => string.Join(" ", SetupProgress.Of(parts, null, null, null).Select(s => s.State));
+        Assert.Equal("Now Ahead Ahead", Of(0, 30, 0, 47, 0, 100));
+        Assert.Equal("Now Ahead Now", Of(3, 30, 0, 47, 10, 100));        // the voices load while the parts do
+        Assert.Equal("Done Now Now", Of(30, 30, 0, 47, 10, 100));         // between two steps the next one is at work
+        Assert.Equal("Done Done Done", Of(30, 30, 47, 47, 100, 100));
+
+        // a program of an older version names one step
+        var old = SetupProgress.Of(null, "models", 42, 100);
+        Assert.Equal((StepState.Done, StepState.Now, 42L, 100L), (old[0].State, old[2].State, old[2].Done!.Value, old[2].Total!.Value));
+        Assert.Equal(StepState.Now, SetupProgress.Of(null, "python", null, null)[0].State);
+    }
 }

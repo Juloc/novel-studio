@@ -8,6 +8,11 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 - A chapter with new figures waits for "Fine, go on" before the speakers are looked for. A switch turns the waiting off; the bell tells you when a chapter waits.
 - Chapters made before show their figures too.
 - The role of a figure is written in the story's language.
+- The icon beside the clock shows that the PC is working: a ring fills with the progress, and two bars show a pause. Its menu names the chapter, the sentence and the time left.
+- A waiting chapter can be spoken first, from the icon's menu or the window ("Jetzt sprechen"). The interrupted one goes on right after it, and nothing is made again.
+- The window shows the steps of the chapter (voices, sentences, putting together), the sentence being spoken, and says in plain words when a voice model is loading or memory is short.
+- The speaking program no longer learns the titles of other people's chapters.
+- The task manager lists it as "Novel Studio Sprechprogramm".
 
 ## 0.1.0-dev.6
 

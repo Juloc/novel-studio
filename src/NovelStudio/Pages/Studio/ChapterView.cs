@@ -21,7 +21,8 @@ internal static class Progress
         if (!Show.Running(chapter.State)) return new JobPanel(new JobProgress("done", null, 0, 0, null), here, here);
         var parts = new List<IComponent> { new JobPanel(Steps(chapter.Way, now), here) { Live = false } };
         if (Waiting(chapter, now) is { } waiting) parts.Add(waiting);
-        return new El(Tag.Div, [.. parts]).Class(chapter.State == Words.Checking ? "stack checking" : "stack");
+        var panel = new El(Tag.Div, [.. parts]).Class("stack");
+        return chapter.State == Words.Checking ? panel.Class("checking") : panel;
     }
 
     /// <summary>The whole percent of the way that is done, for the bar in the list: the same number the page of the chapter shows.</summary>

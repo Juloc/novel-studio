@@ -11,8 +11,25 @@ public sealed class RefusedException : Exception;
 
 public sealed record ProgramOffer(string Version, string Sha256, long Size);
 
-/// <summary>A chapter of <c>GET /now</c>: <see cref="Done"/> and <see cref="Total"/> count sentences.</summary>
-public sealed record NowChapter(string Novel, string Chapter, int Done, int Total);
+/// <summary>
+/// A chapter of <c>GET /now</c>: <see cref="Done"/> and <see cref="Total"/> count sentences. Another person's chapter is not <see cref="Own"/>: it has no names, no id and no text.
+/// An older app says nothing of the rest.
+/// </summary>
+public sealed record NowChapter(string Novel, string Chapter, int Done, int Total)
+{
+    public Guid? Id { get; init; }
+    public bool Own { get; init; } = true;
+    /// <summary><c>voices</c>, <c>speaking</c> or <c>mixing</c>.</summary>
+    public string Step { get; init; } = "speaking";
+    public int VoicesDone { get; init; }
+    public int VoicesTotal { get; init; }
+    /// <summary>Who speaks the sentence <see cref="Number"/>; null for the narrator.</summary>
+    public string? Figure { get; init; }
+    public string? Text { get; init; }
+    public int? Number { get; init; }
+    /// <summary>Seconds; null while the app does not know the pace.</summary>
+    public long? Left { get; init; }
+}
 
 public sealed record NowState(NowChapter? Current, IReadOnlyList<NowChapter> Next);
 
@@ -88,11 +105,29 @@ public sealed class AppClient : IDisposable
         {
             if (JsonNode.Parse(await response.Content.ReadAsStringAsync(ct)) is not JsonObject node) return null;
             static NowChapter? Read(JsonNode? c) => c is JsonObject o
-                ? new(Cut(o["novel"]), Cut(o["chapter"]), o["done"]?.GetValue<int>() ?? 0, o["total"]?.GetValue<int>() ?? 0) : null;
-            static string Cut(JsonNode? n) => n?.ToString() is { } t ? (t.Length > 120 ? t[..120] : t) : "";
-            return new NowState(Read(node["current"]), (node["next"] as JsonArray)?.Select(Read).OfType<NowChapter>().Take(3).ToList() ?? []);
+                ? new(Cut(o["novel"]), Cut(o["chapter"]), o["done"]?.GetValue<int>() ?? 0, o["total"]?.GetValue<int>() ?? 0)
+                {
+                    Id = Guid.TryParse(o["id"]?.ToString(), out var id) ? id : null,
+                    Own = o["own"]?.GetValue<bool>() ?? true,
+                    Step = o["step"]?.ToString() ?? "speaking",
+                    VoicesDone = o["voices"]?["done"]?.GetValue<int>() ?? 0,
+                    VoicesTotal = o["voices"]?["total"]?.GetValue<int>() ?? 0,
+                    Figure = o["figure"] is { } figure ? Cut(figure) : null,
+                    Text = o["text"] is { } text ? Cut(text, 300) : null,
+                    Number = o["number"]?.GetValue<int>(),
+                    Left = o["left"]?.GetValue<long>(),
+                } : null;
+            static string Cut(JsonNode? n, int most = 120) => n?.ToString() is { } t ? (t.Length > most ? t[..most] : t) : "";
+            return new NowState(Read(node["current"]), (node["next"] as JsonArray)?.Select(Read).OfType<NowChapter>().Take(8).ToList() ?? []);
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { return null; }
+    }
+
+    /// <summary>"Speak this now". False when the app says no: the chapter is not there any more, or the app is an older one.</summary>
+    public async Task<bool> FirstAsync(string key, Guid chapter, CancellationToken ct)
+    {
+        using var response = await SendAsync(HttpMethod.Post, "/api/worker/v1/first", key, new JsonObject { ["chapter"] = chapter.ToString() }, ct);
+        return response.StatusCode == HttpStatusCode.NoContent;
     }
 
     /// <summary>The program the app carries, or null when it has none.</summary>

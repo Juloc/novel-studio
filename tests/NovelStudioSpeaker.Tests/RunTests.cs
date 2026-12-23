@@ -82,7 +82,7 @@ public class RunTests : IDisposable
             stop.Cancel();
             return 0;
         });
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runner.RunAsync(Worker, said.Add, stop.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runner.RunAsync(Worker, e => said.Add(e.State), stop.Token));
         Assert.Equal(["ready", "working"], said);
         Assert.Contains("task 1 (clip)", File.ReadAllText(Path.Combine(_temp.Path, "speaker.log")));
     }

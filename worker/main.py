@@ -71,8 +71,23 @@ class Runner:
         if self.lease and self.lease.dropped.is_set():
             raise Dropped()
 
+    def memory(self, name=None):
+        """For the line of a wait: how much main memory is free and needed, in GB."""
+        if name is None:
+            short = getattr(self.card, "short", None)
+        else:
+            need = getattr(self.card, "need", None)
+            short = (self.card.free(), need(name)) if need else None
+        return {"free": round(short[0], 1), "need": round(short[1], 1)} if short else {}
+
+    def loading(self, on):
+        if on:
+            self.events.set("working", self.kind, loading=True)
+        else:
+            self.events.set("working", self.kind)
+
     def wait(self, seconds):
-        self.events.set("waiting", self.kind)
+        self.events.set("waiting", self.kind, **self.memory())
         self.stop.wait(seconds)
         self.check()
 
@@ -87,7 +102,10 @@ class Runner:
                 log(f"only {self.card.free():.1f} GB main memory free, taking no task for now")
             self._short = True
             # with nothing to do nobody waits for memory
-            self.events.set("waiting" if self.door.work_waits() else "ready")
+            if self.door.work_waits():
+                self.events.set("waiting", **self.memory(DESIGN))
+            else:
+                self.events.set("ready")
             return False
         self._short = False
         try:
@@ -221,6 +239,7 @@ def main(argv=None):
     runner = Runner(door, card, Voices(card), Listener(card), args.cache, stop, args.name,
                     args.poll, args.idle_minutes * 60, events=events)
     card.resumed = runner.resumed
+    card.loading = runner.loading
 
     def guard():
         while not stop.wait(1):

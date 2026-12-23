@@ -55,6 +55,7 @@ internal sealed class MainWindow : Window
     public event Action<string?>? Pressed;
     public event Action? ChangeAddress, OpenApp;
     public event Action<string>? FolderPicked;
+    public event Action<Guid>? SpeakNow;
     public event Action<bool>? GamesFirst, Autostart;
 
     /// <summary>The whole inside, for a picture at another scale.</summary>
@@ -66,7 +67,7 @@ internal sealed class MainWindow : Window
     {
         _view = view;
         var layout = string.Join('|', view.Kind, ActualThemeVariant, _details, view.Setup is not null, view.Plan?.Refusal, view.Plan?.Path, view.Address,
-            view.Work is { } w ? $"{w.Chapter?.Chapter}/{w.Chapter?.Novel}/{string.Join(',', w.Next)}/{w.Folder}/{w.Notice}" : "", view.Kind == ViewKind.Address ? view.Sentence : "");
+            view.Work is { } w ? $"{w.Chapter?.Chapter}/{w.Chapter?.Novel}/{w.Chapter?.Own}/{string.Join(',', w.Next)}/{w.Folder}/{w.Notice}" : "", view.Kind == ViewKind.Address ? view.Sentence : "");
         if (layout != _layout)
         {
             _layout = layout;
@@ -128,6 +129,7 @@ internal sealed class MainWindow : Window
         AutomationProperties.SetLiveSetting(title, AutomationLiveSetting.Polite);
         AutomationProperties.SetHeadingLevel(title, 1);
         var line = Muted(sentence, 15);
+        line.IsVisible = sentence.Length > 0;
         AutomationProperties.SetLiveSetting(line, AutomationLiveSetting.Polite);
         _updates.Add(v =>
         {
@@ -383,30 +385,41 @@ internal sealed class MainWindow : Window
             ViewKind.Game or ViewKind.Offline => Small(v.Button, () => Pressed?.Invoke(null)),
             _ => null,
         };
-        var sentences = Muted("");
         if (work.Chapter is { } chapter)
         {
-            first.Children.Add(Head(Glyph.Microphone, _t.ChapterName(chapter.Chapter), chapter.Novel));
+            first.Children.Add(Head(Glyph.Microphone, _t.Title(chapter.Chapter, chapter.Own), chapter.Novel));
             var bar = Ui.Bar(p);
             first.Children.Add(bar);
             _updates.Add(x =>
             {
                 if (x.Work?.Chapter is not { } c) return;
                 Progress(bar, c.Total > 0 ? (double)c.Done / c.Total : 0);
-                sentences.Text = _t.Sentences(c.Done, c.Total);
-                time.Text = c.Minutes is { } minutes ? _t.MinutesLeft(minutes) : "";
+                time.Text = c.Minutes is { } minutes && x.Kind is ViewKind.Speaking ? _t.MinutesLeft(minutes) : "";
             });
+            first.Children.Add(Steps());
+            first.Children.Add(NowBox());
         }
         else first.Children.Add(Head(v.Glyph, v.Heading, v.Sentence));
-        if (action is not null) first.Children.Add(Row(10, 0, sentences, action));
-        else if (work.Chapter is not null) first.Children.Add(sentences);
+        first.Children.Add(HintBox());
+        if (action is not null) first.Children.Add(Row(10, 1, action, new Border()));
         page.Children.Add(Ui.Plate(p, first));
 
         if (work.Next.Count > 0)
         {
             var list = Stack(14, Text(_t.Next, 15, FontWeight.Bold));
             foreach (var next in work.Next)
-                list.Children.Add(Row(12, 0, Stack(0, Text(_t.ChapterName(next.Chapter), 15, FontWeight.SemiBold), Muted(next.Novel)), Muted(_t.SentenceCount(next.Total))));
+            {
+                var title = _t.Title(next.Chapter, next.Own);
+                var amount = next.Done > 0 ? _t.SentencesOpen(Math.Max(0, next.Total - next.Done)) : _t.SentenceCount(next.Total);
+                var words = Stack(0, Text(title, 15, FontWeight.SemiBold), Muted(next.Novel.Length > 0 ? $"{next.Novel} · {amount}" : amount));
+                if (next is { Own: true, Id: { } id })
+                {
+                    var now = Small(_t.SpeakNow, () => SpeakNow?.Invoke(id), Icons.Make(Icons.Up, 18, p.Text));
+                    AutomationProperties.SetName(now, _t.SpeakNowName(title));
+                    list.Children.Add(Row(12, 0, words, now));
+                }
+                else list.Children.Add(words);
+            }
             page.Children.Add(Ui.Plate(p, list));
         }
 
@@ -444,6 +457,77 @@ internal sealed class MainWindow : Window
         open.Click += (_, _) => OpenApp?.Invoke();
         _main = open;
         page.Children.Add(open);
+    }
+
+    // the three steps of a chapter: voices, sentences, putting together
+    private Control Steps()
+    {
+        var p = P;
+        var list = new StackPanel { Spacing = 12 };
+        var names = new[] { _t.StepVoices, _t.StepSentences, _t.StepMix };
+        var rows = new (Border Badge, TextBlock Value)[3];
+        for (var i = 0; i < 3; i++)
+        {
+            var badge = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(11), VerticalAlignment = VerticalAlignment.Center };
+            var value = Text("", 13.5, color: p.Text2, numbers: true);
+            rows[i] = (badge, value);
+            list.Children.Add(Row(12, 1, badge, Text(names[i], 15, FontWeight.SemiBold), value));
+        }
+        var shown = new[] { -1, -1, -1 };
+        _updates.Add(x =>
+        {
+            if (x.Work?.Chapter is not { } c) return;
+            var at = c.Step == "voices" ? 0 : c.Step == "mixing" ? 2 : 1;
+            rows[0].Value.Text = c.VoicesTotal > 0 ? _t.Pieces(c.VoicesDone, c.VoicesTotal) : "";
+            rows[1].Value.Text = _t.Pieces(c.Done, c.Total);
+            for (var i = 0; i < 3; i++)
+            {
+                var state = i < at ? 2 : i == at ? 1 : 0;
+                AutomationProperties.SetName(rows[i].Value, _t.StepName(names[i], rows[i].Value.Text ?? "", state == 2, state == 1));
+                if (state == shown[i]) continue;
+                shown[i] = state;
+                var badge = rows[i].Badge;
+                badge.Background = Ui.Brush(state == 2 ? Palette.TileOk : state == 1 ? Palette.Accent : p.Surface2);
+                badge.BoxShadow = state == 2 ? Palette.RaisedOk : state == 1 ? Palette.RaisedAccentSmall : p.RaisedSmall;
+                badge.Child = state == 0 ? null : state == 2 ? Icons.Make(Glyph.Check, 17, Colors.White) : Icons.Make(Icons.Play, 15, Palette.OnAccent);
+            }
+        });
+        return list;
+    }
+
+    // who speaks which sentence right now
+    private Control NowBox()
+    {
+        var p = P;
+        var who = Muted("");
+        var said = Text("", 15);
+        said.MaxLines = 4;
+        said.TextTrimming = TextTrimming.CharacterEllipsis;
+        var box = Ui.SetIn(p, new Border { Padding = new Thickness(14, 12), Child = Stack(3, who, said) }, p.Surface1);
+        _updates.Add(x =>
+        {
+            var c = x.Work?.Chapter;
+            box.IsVisible = c is { Step: "speaking", Text.Length: > 0 };
+            if (!box.IsVisible) return;
+            who.Text = _t.NowSentence(c!.Figure, c.Number);
+            said.Text = c.Text;
+        });
+        return box;
+    }
+
+    // what takes long, in plain words
+    private Control HintBox()
+    {
+        var p = P;
+        var words = Text("", 15);
+        AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
+        var box = Ui.SetIn(p, new Border { Padding = new Thickness(14, 12), Child = words }, p.Surface1);
+        _updates.Add(x =>
+        {
+            words.Text = x.Work?.Hint ?? "";
+            box.IsVisible = words.Text.Length > 0;
+        });
+        return box;
     }
 
     // the title bar in the tint of the draft (Windows 11; an older one keeps its own)

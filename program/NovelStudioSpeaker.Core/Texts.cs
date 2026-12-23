@@ -64,7 +64,7 @@ public sealed class Texts(bool german)
     public string PausedHeading => T("Pausiert", "Paused");
     public string PausedSentence => T("Dein PC spricht gerade nichts. Kapitel warten, bis du fortsetzt.", "Your PC speaks nothing for now. Chapters wait until you resume.");
     public string PauseButton => T("Pause", "Pause");
-    public string ResumeButton => T("Fortsetzen", "Resume");
+    public string ResumeButton => T("Weiter", "Resume");
     public string OfflineHeading => T("Novel Studio nicht erreichbar", "Cannot reach Novel Studio");
     public string OfflineSentence => T("Sobald die App wieder antwortet, geht es von selbst weiter.", "It goes on by itself as soon as the app answers again.");
     public string StartingHeading => T("Einen Moment", "One moment");
@@ -106,6 +106,26 @@ public sealed class Texts(bool german)
     public string Sentences(int done, int total) => T($"Satz {done} von {total}", $"Sentence {done} of {total}");
     public string SentenceCount(int total) => T($"{total} Sätze", $"{total} sentences");
     public string Next => T("Danach", "Next");
+    public string OtherChapter => T("Ein anderes Kapitel", "Another chapter");
+    public string Title(string chapter, bool own) => own ? ChapterName(chapter) : OtherChapter;
+    public string StepVoices => T("Stimmen", "Voices");
+    public string StepSentences => T("Sätze", "Sentences");
+    public string StepMix => T("Zusammensetzen", "Putting together");
+    public string Narrator => T("Erzähler", "Narrator");
+    public string NowSentence(string? figure, int? number) => T($"Gerade: {figure ?? Narrator}, Satz {number}", $"Now: {figure ?? Narrator}, sentence {number}");
+    public string SentencesOpen(int count) => T($"{count} Sätze übrig", $"{count} sentences left");
+    public string SpeakNow => T("Jetzt sprechen", "Speak now");
+    public string SpeakNowName(string chapter) => $"{SpeakNow}: {chapter}";
+    public string SpeakNext => T("Als Nächstes sprechen", "Speak next");
+    public string TrayLeft(int minutes) => T($"noch {minutes} Min.", $"{minutes} min left");
+    public string LoadingModel => T("Lädt das Stimmenmodell. Das dauert am Anfang ein paar Minuten.", "Loading the voice model. At the start this takes a few minutes.");
+    public string LoadingShort => T("Lädt das Stimmenmodell", "Loading the voice model");
+    public string MemoryShort(double free, double need) => T($"Frei sind {Tenth(free)} GB Arbeitsspeicher, gebraucht werden {Tenth(need)} GB.", $"{Tenth(free)} GB of memory are free, {Tenth(need)} GB are needed.");
+    private string Tenth(double value)
+    {
+        var text = value.ToString("0.0", CultureInfo.InvariantCulture);
+        return german ? text.Replace('.', ',') : text;
+    }
     public string GamesSwitch => T("Bei Spielen pausieren", "Pause for games");
     public string GamesHint => T("Auch bei Filmen im Vollbild", "Also for full-screen films");
     public string Voices => T("Stimmen", "Voices");

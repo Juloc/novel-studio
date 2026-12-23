@@ -12,6 +12,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>NovelStudioSpeaker</AssemblyName>
     <Product>Novel Studio</Product>
+    <!-- the file description: the name the task manager shows -->
+    <AssemblyTitle>Novel Studio Sprechprogramm</AssemblyTitle>
     <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

@@ -149,11 +149,12 @@ internal static class Program
                 if (controller.Settings.Paused) controller.Resume();
                 else controller.Pause();
             },
+            chapter => _ = controller.SpeakNowAsync(chapter),
             () => installation.Autostart, on => installation.Autostart = on, Disconnect, Quit);
         void Show(View view)
         {
             window.Show(view);
-            tray.Show(view, controller.Connected, controller.Settings.Paused);
+            tray.Show(TrayView.Of(texts, view, controller.Connected, controller.Settings.Paused));
         }
         controller.Changed += _ => Later(() => Show(controller.Current));
         controller.Updated += () => Later(() =>
@@ -170,6 +171,7 @@ internal static class Program
         window.ChangeAddress += controller.ChangeAddress;
         window.OpenApp += controller.OpenApp;
         window.FolderPicked += controller.PickFolder;
+        window.SpeakNow += chapter => _ = controller.SpeakNowAsync(chapter);
         window.GamesFirst += controller.SetGamesFirst;
         window.Autostart += controller.SetAutostart;
         window.PropertyChanged += (_, e) =>

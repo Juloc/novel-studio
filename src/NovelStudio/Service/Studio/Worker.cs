@@ -38,7 +38,7 @@ public sealed record TakeRequest(string[]? Kinds, string? Worker, Guid App = def
 /// <param name="Id">The lease: the calls about the task name it.</param>
 public sealed record TakenTask(Guid Id, string Kind, int Lease, JsonElement Input);
 
-/// <summary>Gives out the next task: all clips, then speaking, then mixing, the oldest chapter first. A task whose lease ran out is given out again. Null: nothing to do.</summary>
+/// <summary>Gives out the next task: what a person moved to the front first, then all clips, then speaking, then mixing, the oldest chapter first. A task whose lease ran out is given out again. Null: nothing to do.</summary>
 public sealed class TakeTask(NpgsqlDataSource db, TimeProvider clock, ChapterNews news, LiveHub live) : Service<TakeRequest, TakenTask?>
 {
     public override ServiceInfo Info => ServiceInfo.Door(Op.Execute);
@@ -54,12 +54,12 @@ public sealed class TakeTask(NpgsqlDataSource db, TimeProvider clock, ChapterNew
         var lost = await tx.QueryAsync("update worker_tasks set state = 'failed', error = 'lost', lease = null where state = 'leased' and lease_until <= $1 and takes >= $2 returning story_id", static r => r.GetGuid(0), c.Ct, now, WorkerRules.MostTakes);
         foreach (var story in lost.Distinct()) await Planner.AdvanceAsync(tx, story, c.Ct);
         var lease = Ids.New();
-        var taken = await tx.QueryAsync("""
+        var taken = await tx.QueryAsync($"""
             update worker_tasks set state = 'leased', lease = $1, lease_until = $2, worker = $3, takes = takes + 1, app_id = $6
             where id = (
               select t.id from worker_tasks t join chapters c on c.id = t.chapter_id
               where t.kind = any($4) and (t.state = 'waiting' or (t.state = 'leased' and t.lease_until <= $5))
-              order by case t.kind when 'clip' then 0 when 'speak' then 1 else 2 end, c.created_at, c.id, t.created_at, t.id limit 1 for update of t skip locked)
+              order by {Speaking.Order("t", "c")} limit 1 for update of t skip locked)
             returning kind, input::text
             """, static r => (Kind: r.GetString(0), Input: r.GetString(1)), c.Ct, lease, now.AddSeconds(WorkerRules.LeaseSeconds), c.In.Worker ?? "", c.In.Kinds!, now, c.In.App);
         await tx.CommitAsync(c.Ct);
@@ -165,6 +165,8 @@ public sealed class FinishTask(NpgsqlDataSource db, TimeProvider clock, StudioFi
         await tx.ExecAsync("delete from worker_tasks where id = $1", c.Ct, task.Id);
         // a clip is the story's: every chapter of it may go on
         await Planner.AdvanceAsync(tx, task.Story, c.Ct, task.Kind == Words.Clip ? null : task.Chapter);
+        // a chapter in front that is done stands in its normal place again when something in it is changed
+        await tx.ExecAsync("update chapters set front = null where story_id = $1 and front is not null and state = 'done'", c.Ct, task.Story);
         await tx.CommitAsync(c.Ct);
         files.DropTask(task.Id);
         await news.TellAsync(task.Story, c.Ct);

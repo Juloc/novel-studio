@@ -1,5 +1,6 @@
 /* Stopgap for base (CODE-07, KIT-07): base has no look for the current row of a list, here the piece of the audio play being heard. Listed in scripts/ui-allow.txt; goes when base has it. */
 a.row[aria-current="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent-ink); }
+/* Stopgaps for base (CODE-07, KIT-07), listed in scripts/ui-allow.txt: a job panel that waits for the person, and a row whose button stays beside the text as its icon on a phone. */
 /* A chapter that waits for the person: nothing runs, so no row for "your turn" (it only gives the panel its heading) and no "goes on by itself". */
 .checking .job li[data-step="you"], .checking .job > p.muted { display: none; }
 /* The card of the figures follows the steps at the same distance as every other block of this column (base gives a card with a heading a section's distance). */

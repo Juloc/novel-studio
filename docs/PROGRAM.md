@@ -47,7 +47,8 @@ Base's connect protocol (CONTRACT-03), nothing of our own. The app is the grante
 | | |
 |---|---|
 | `POST /state` | `{name, version, phase, step?, done?, total?, code?}` → 204. `phase`: `setup`, `ready`, `working`, `waiting`, `paused` (by the person; in the middle of the setup with its numbers), `problem`. `step` (with `setup`): `python`, `libraries`, `models`; `done` and `total` in bytes. `code` (with `problem`): `no_card`, `disk_full`, `download_failed`, `install_failed`, `worker_stopped`. At a change, during the setup at most every 5 seconds, else once a minute. With `setup` also `parts`: `{libraries, install, models}`, each `{done, total}` (bytes; for `install` the number of libraries), `percent` (0 to 100, the whole setup), `speed` (bytes per second, absent when nothing is loaded) and `left` (seconds, absent while it is not known). A paused setup stays `setup` and is told without `speed` and `left`. `step`, `done` and `total` stay for an app or a program of an older version. The app refuses the whole report when `parts` lacks a part or names another one, when done is more than total, or when a number is negative or beyond nonsense limits (10 TB, 100 GB/s, 31 days); it keeps these numbers only during `setup`. |
-| `GET /now` | what is spoken for the window: `{current: {novel, chapter, done, total} or null, next: [{novel, chapter, total}]}` (`done` and `total` count sentences, `next` at most 3). The program asks every 10 seconds, only while its window is open and it works, and never writes a title to a log. The worker asks it too while main memory is short: with nothing to do it is `ready`, not `waiting`. `current` is the chapter of a task this program holds (the app remembers which program took it), `next` are chapters whose tasks wait for any program, in the order they are given out. |
+| `GET /now` | what is spoken: `{current, next}`. `current` (or null) is `{novel, chapter, done, total, id, own, step, voices: {done, total}, figure, text, number, left}`: `done` and `total` count sentences; `step` is `voices`, `speaking` or `mixing` (the kind of the task this program holds); `voices` the figures of the chapter and how many have their voice; `figure` (null: the narrator), `text` (at most 300 characters) and `number` the first sentence of a speak task; `left` seconds from the pace at which the chapter's last sounds were made (a break of more than 10 minutes starts anew), null while unknown. `next` (at most 8, in the order they are given out) is `{novel, chapter, total, id, own, done}`. Names, texts and ids only of chapters of the person who connected the program (`own`); those of other people have empty names, no id, figure, text or number. The fields after `total` are new: an older program reads the rest as before. The program asks every 10 seconds while its window is open, every 30 seconds while it works with the window closed (the tray needs it), and never writes a title or text to a log. The worker asks it too while main memory is short: with nothing to do it is `ready`, not `waiting`. `current` is the chapter of a task this program holds (the app remembers which program took it), `next` are chapters whose tasks wait for any program. |
+| `POST /first` `{chapter}` | "speak this now" → 204: the chapter goes to the front of the order (PIPELINE "The worker"), the one that was being spoken right after it; the running task ends normally and nothing is made again. 404 for a chapter that is not the person's who connected the program; a finished one stays as it is. |
 | `GET /program` | `{version, sha256, size}` of the program this app carries; 404 `no_program` when the build has none |
 | `GET /program/file` | the program itself |
 
@@ -83,14 +84,22 @@ with the address. The app reads it from `program/NovelStudioSpeaker.exe` beside 
 - The window has the look of base (raised buttons, plates, set-in fields, the accent of the app) in five states of the approved draft:
   connect, folder, setup, speaking, and problems in the same frame. The setup shows its three steps from the start (load the program
   parts, install them, load the voices) with their amounts, the whole in percent, the speed and the time left. Speaking shows the
-  chapter, the sentence, the time left and what comes next, and the switches *pause for games* and *start with Windows*, and the folder.
+  chapter, the time left, the steps *Stimmen*, *Sätze* and *Zusammensetzen* with their counts, the sentence being spoken with who
+  speaks it, and under *Danach* what comes next, each own chapter with *Jetzt sprechen* (`POST /first`); then the switches *pause for
+  games* and *start with Windows*, and the folder. While a voice model is loaded, or main memory is short (how much is free and
+  needed), a line says so. Another person's chapter is *Ein anderes Kapitel*, without title or text, and cannot be moved.
 - Then it runs `python main.py --events` as a child in a job object, so the child never outlives it. The worker writes one JSON
-  line per change: `{"state":"ready|working|waiting|offline|refused","kind":"clip|speak|mix"}`. A worker that ends by itself is
+  line per change: `{"state":"ready|working|waiting|offline|refused","kind":"clip|speak|mix"}`, with `"loading":true` while a voice model
+  is loaded and `"free"` and `"need"` (GB of main memory) while it waits for memory; a program that does not know them ignores them. A worker that ends by itself is
   started again after 5, 30, 120 seconds; after three times in ten minutes it is a `problem`.
 - Games go first (a switch, on at the start): while a game or anything else fills the whole screen, it pauses, lets go of the graphics card within 30 seconds, and
   goes on by itself one minute after. The app sees `waiting`.
-- It lives beside the clock: open, pause, start with Windows (on after the setup, can be switched off), end. Closing the window
-  keeps it running. One instance only.
+- It lives beside the clock. The icon is the mark of the app in a ring, drawn in code at the size of the taskbar's scaling: idle an
+  empty ring, working filled by the percent, paused (by the person or for a full screen) with two bars; it is drawn again only when
+  that changes. The tooltip says chapter, sentence and percent. The menu: a head line (not clickable) with the time left as well,
+  *Öffnen*, *Pause* / *Weiter*, *Als Nächstes sprechen* with the waiting own chapters, *Mit Windows starten* (on after the setup, can
+  be switched off), *Verbindung trennen*, *Beenden*. A left click opens the window. Closing the window keeps it running. One instance only.
+- The task manager shows it as *Novel Studio Sprechprogramm* (the file description of the exe).
 - Update: at the start and every 6 hours it asks `GET /program`. Another version: fetched, size and SHA-256 checked, put in place
   while nothing is being spoken, started again. It only ever comes from the app it is connected to.
 - German and English, after Windows; light and dark, after Windows.

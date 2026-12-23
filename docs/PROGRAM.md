@@ -48,17 +48,22 @@ with the address. The app reads it from `program/NovelStudioSpeaker.exe` beside 
 
 ## The program
 
-- `program/`: .NET 10, Windows Forms, self-contained, one file for win-x64, no packages. It is built in the Dockerfile on Linux
-  (`EnableWindowsTargeting`) and carries `worker/` inside, so app, program and worker are always one version.
+- `program/`: .NET 10 with Avalonia (the owner's choice), self-contained, one file for win-x64; no other packages. The logic is in
+  a library without a window. It is built in the Dockerfile on Linux and carries `worker/` inside, so app, program and worker are always one version.
 - It installs itself for the user, without administrator rights: `%LOCALAPPDATA%\Programs\NovelStudioSpeaker`, a start menu entry,
-  an entry under *Installed apps* that removes everything it made. Data in `%LOCALAPPDATA%\NovelStudioSpeaker`: `python`, `models`,
-  `cache`, `logs` (small, rotating), `settings.json`, `key.bin`.
+  an entry under *Installed apps* that removes everything it made. Small data in
+  `%LOCALAPPDATA%\NovelStudioSpeaker`: `logs` (small, rotating), `settings.json`, `key.bin`. The large part (`python`, `models`,
+  `cache`, about 15 GB) goes to a drive the person chooses after connecting; the fixed drive with the most free space is suggested.
+  On the system drive it lies beside the small data, on another in `<drive>:\NovelStudioSpeaker`, which only this Windows user
+  (and the system and administrators) may change.
 - Setup, each step can be stopped and goes on where it was: check (NVIDIA card with 8 GB or more, 25 GB free) → Python 3.12
   (the embeddable package of python.org, SHA-256 fixed in the program) → libraries (`worker/requirements.lock`, every file with
   its hash, `--require-hashes`) → models (`worker/fetch.py`, revisions fixed).
 - Then it runs `python main.py --events` as a child in a job object, so the child never outlives it. The worker writes one JSON
   line per change: `{"state":"ready|working|waiting|offline|refused","kind":"clip|speak|mix"}`. A worker that ends by itself is
   started again after 5, 30, 120 seconds; after three times in ten minutes it is a `problem`.
+- Games go first: while a game or anything else fills the whole screen, it pauses, lets go of the graphics card within 30 seconds, and
+  goes on by itself one minute after. The app sees `waiting`.
 - It lives beside the clock: open, pause, start with Windows (on after the setup, can be switched off), end. Closing the window
   keeps it running. One instance only.
 - Update: at the start and every 6 hours it asks `GET /program`. Another version: fetched, size and SHA-256 checked, put in place

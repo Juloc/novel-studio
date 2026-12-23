@@ -1,0 +1,126 @@
+using System.Globalization;
+using Base.Ui;
+using Base.Web;
+
+namespace NovelStudio.Studio;
+
+/// <summary>
+/// One chapter. While it runs: the steps with their progress, live. When there is an audio play: the player, the download and the text piece by piece, where a press on a piece jumps to it
+/// (ChapterPage.js marks the one being heard). What went wrong is said with the way to fix it.
+/// </summary>
+[Page("/chapters/{id:guid}", Words.ReadPermission)]
+public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, ReadAiState readAi, RestartAi restart, RetryChapter retry, TimeProvider clock) : Page
+{
+    private const int PageSize = 60;
+
+    private ChapterView _chapter = null!;
+    private IReadOnlyList<PieceView> _pieces = [];
+    private bool _canWrite, _canAllow, _aiOn;
+    private int _after;
+    private DateTimeOffset _now;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        _canWrite = c.Allows(Words.WritePermission);
+        _now = clock.GetUtcNow();
+        var id = c.RouteGuid("id") ?? Guid.Empty;
+        var chapter = await c.Run(readChapter, id);
+        if (!chapter.Ok) { c.Fail(chapter.Error!); return; }
+        _chapter = chapter.Value;
+        _canAllow = c.Allows(Words.WorkerPermission);
+        // only a notice about the AI needs to know how it stands now
+        if (_chapter.Ai is Words.AiOff or Words.AiStopped)
+        {
+            var ai = await c.Run(readAi, default);
+            if (!ai.Ok) { c.Fail(ai.Error!); return; }
+            _aiOn = ai.Value is { Configured: true, Enabled: true };
+        }
+        if (_chapter.PlaySeconds is null) return;
+        _after = Math.Max(0, c.QueryInt("after") ?? 0);
+        var pieces = await c.Run(readPieces, new PiecesQuery(id, _after, PageSize));
+        if (!pieces.Ok) { c.Fail(pieces.Error!); return; }
+        _pieces = pieces.Value;
+    }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var id = c.RouteGuid("id") ?? Guid.Empty;
+        var result = form.Get("do") == "ai" ? await c.Run(restart, id) : await c.Run(retry, id);
+        return result.Ok ? PageResult.Redirect("/chapters/" + id, form.Get("do") == "ai" ? "hint.ai_again" : "hint.retry") : PageResult.From(result.Error!);
+    }
+
+    public override void Define(PageBody page)
+    {
+        var chapter = _chapter;
+        var here = "/chapters/" + chapter.Id;
+        page.TitleOf(chapter.Title).SubOf(chapter.StoryTitle).Back("/").Layout("narrow stack");
+        if (chapter.State == Words.Failed)
+        {
+            var key = chapter.Error is "lost" or "job" ? "failed." + chapter.Error : "failed.other";
+            var parts = new List<IComponent> { Notice.Danger(new T(key)) };
+            if (_canWrite) parts.Add(new PostButton(here, "chapter.retry") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Refresh, Fields = [("do", "retry")] });
+            page.Add(new Card("chapter.failed", new El(Tag.Div, [.. parts]).Class("stack")));
+        }
+        else if (Show.Running(chapter.State))
+            page.Add(new LiveRegion("chapter", "/parts/chapters/" + chapter.Id, "/api/live/chapters", Progress.Of(chapter, _now)));
+        if (chapter.PlaySeconds is null) AiNotice(page, here);
+        if (chapter.PlaySeconds is { } seconds)
+        {
+            var src = "/studio/chapters/" + chapter.Id + "/play";
+            page.Add(new Card(null, new El(Tag.Div,
+                new Muted(new Written((ref Html h, object? _) => h.T("chapter.length", ("length", Show.Length(seconds))))),
+                MediaPlayer.Audio(src, chapter.Title),
+                new El(Tag.Div, new LinkButton(src + "?download=1", "common.download", ButtonKind.Tonal) { IconName = "download" }).Class("cluster")).Class("stack")));
+            AiNotice(page, here);
+            if (chapter.WrongSound > 0) page.Add(Notice.Warn(new Written((ref Html h, object? _) => h.Plural("chapter.wrong_sound", chapter.WrongSound))));
+            Transcript(page, here);
+        }
+        var actions = new List<IComponent>();
+        if (_canWrite && chapter.PlaySeconds is not null) actions.Add(new LinkButton(here + "/edit", "chapter.improve", ButtonKind.Primary) { IconName = Ic.Edit });
+        actions.Add(new LinkButton("/stories/" + chapter.Story + "/voices", "voices.title", ButtonKind.Quiet) { IconName = "volume" });
+        if (_canWrite) actions.Add(new LinkButton(here + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, InMenu = true });
+        page.Add(new ActionBar(null, null, [.. actions]));
+    }
+
+    // the AI was off or not allowed: why, the way to fix it and another try
+    private void AiNotice(PageBody page, string here)
+    {
+        if (_chapter.Ai is not (Words.AiOff or Words.AiStopped) || Show.Running(_chapter.State) && _chapter.State is Words.Splitting or Words.Figures) return;
+        // what the chapter got without the AI, and only the way to what is still missing now
+        var byName = _chapter.Figured > 0;
+        var allowed = _chapter.LargeOrders;
+        var key = _chapter.AiNote switch
+        {
+            "ai_off" => byName ? "ai.off_partly" : "ai.off",
+            "ai_orders_off" or "ai_order_too_large" => byName ? "ai.off_partly" : "ai.not_allowed",
+            _ => "ai.stopped",
+        };
+        var buttons = new List<IComponent>();
+        if (_chapter.AiNote is "ai_off" or "ai_orders_off" or "ai_order_too_large")
+        {
+            if (!_aiOn) buttons.Add(new LinkButton("/settings/ai", "ai.open_settings", ButtonKind.Quiet) { IconName = "sliders" });
+            else if (!allowed && _canAllow) buttons.Add(new LinkButton("/settings/worker", "ai.open_allow", ButtonKind.Quiet) { IconName = "sliders" });
+        }
+        if (_canWrite && !Show.Running(_chapter.State)) buttons.Add(new PostButton(here, "ai.again") { Kind = ButtonKind.Tonal, Mini = false, IconName = "spark", Fields = [("do", "ai")] });
+        page.Add(new Card(null, new El(Tag.Div, Notice.Warn(new T(key)), new El(Tag.Div, [.. buttons]).Class("cluster")).Class("stack")));
+    }
+
+    private void Transcript(PageBody page, string here)
+    {
+        if (_pieces.Count == 0) return;
+        var rows = _pieces.Select(IComponent (p) =>
+        {
+            var line = new Text(Spoken(p));
+            return p.PlayStart is { } start
+                ? new ListRow(null, Speaker(p), line) { Href = "/studio/chapters/" + _chapter.Id + "/play#t=" + start.ToString("0.##", CultureInfo.InvariantCulture) }
+                : new ListRow(null, Speaker(p), line);
+        });
+        page.Add(new Card("chapter.text", new RowList(rows)) { Flush = true });
+        page.Add(new Pager(_pieces.Count == PageSize ? here + "?after=" + _pieces[^1].Number : null));
+    }
+
+    internal static IComponent Speaker(PieceView piece) => piece.Figure is > 0 && piece.Speaker is { } name ? new Text(name) : new T("narrator.name");
+
+    // speech and thought are shown as such; the marks of the text are not part of what is spoken
+    internal static string Spoken(PieceView piece) => piece.Kind switch { Words.Speech => "„" + piece.Text + "“", Words.Thought => "‚" + piece.Text + "‘", _ => piece.Text };
+}

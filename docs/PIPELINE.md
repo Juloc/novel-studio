@@ -1,0 +1,112 @@
+# The way from text to audio play
+
+How a chapter becomes an audio play by itself, and the contract between the app and its worker. What the app is for: [SCOPE.md](SCOPE.md).
+
+**The rule (2026-12-22):** the person gives a text and presses one button. Everything after that runs by itself to the finished audio play and never waits for a person.
+The editor is for improving afterwards. Everything the AI sets can also be set by hand, so the app works without AI too.
+Fixed code does what fixed code can do and checks what the AI says; the AI only answers questions with a closed set of answers.
+
+## The steps
+
+Each step keeps its result. A step that runs again finds what is done and only makes what is missing (jobs may run twice).
+
+| | Step | Who | Result |
+|---|---|---|---|
+| 1 | `split` | code | numbered pieces: narration, speech, thought |
+| 2 | `figures` | AI, once per chapter | new figures of the story with other names, sex, age, role, a description of the voice |
+| 3 | `label` | code, then AI, then code | speaker and mood of every piece, sure or not |
+| 4 | `voices` | worker, code picks | one clip per figure and mood that is really used |
+| 5 | `speak` | worker, code checks | one sound per piece |
+| 6 | `mix` | worker | the audio play as M4B, with the start of every piece |
+
+### 1. Split
+- Pairs of marks: `„“`, `„”`, `“”`, `»«`, `«»`, `""`, `「」`, `『』` are speech; `‚‘`, `›‹`, `‹›` inside speech stay part of it, outside speech they are thought.
+  A dash at the start of a line is no mark. A single `'` or `’` is an apostrophe.
+- A line is a paragraph. A mark that is not closed ends with its paragraph; the piece is not sure.
+- A stretch without a letter or digit (the comma between two quotes) is no piece. Narration loses a leading `,`, `;`, `:` or `.` that belongs to the quote before it.
+- `"Komm", sagte Mira, "jetzt."` gives speech, narration, speech.
+- A piece longer than 300 characters is cut at the end of a sentence, else at a comma, else at a space.
+- A line with only `***`, `---` or the like (three marks or more, or one `⁂ ◇ ◆`) is a break: no piece, but a longer pause after the piece before.
+- **Nothing gets lost:** every piece knows its start and length in the source; what lies between two pieces holds no letter and no digit (marks, punctuation, white space, break lines). A test checks this for every text it is given.
+- The text that is spoken is the piece without its marks.
+
+### 2. Figures
+One call with the whole chapter and the figures the story already has. The answer names only new ones and new other names of known ones. Code drops a figure none of whose names occurs in the text.
+The narrator is always there and is no question for the AI.
+
+### 3. Label
+1. **Rules first.** Narration belongs to the narrator. In the paragraph of a speech, `sagte Mira`, `Mira rief`, `fragte sie` (German and English verbs of speaking): a name of a known figure right beside the verb is a *sure* speaker: in the first sentence of the narration after the speech, else in the last sentence before it when that ends with `:` or `,`. Only where the name surely speaks: `sagte Mira` with nothing or one plain adverb before the verb (`Er fragte Kael` names who is spoken to), `Mira rief` with nothing, an adverb or an article before the name and no other subject after the verb (`Mira fragte er`). A pronoun is none, and a name two figures share says nothing.
+2. **The AI** gets 60 speech and thought pieces per call, with the narration between them, the figures by number (with their other names and role) and what the rules already know; an empty line shows where a new paragraph starts, `***` a change of scene. It answers `[[piece, figure, mood, sure], ...]` with numbers and words of the lists only.
+3. **The check:** every asked piece exactly once, known figure, known mood. What is missing or wrong is asked once more.
+4. **The second look:** pieces the AI was not sure of, and pieces where rule and AI differ, are asked again alone with 15 pieces before and after (several in one call only when there are more of them than `ceil(speech / 60) + 1`, so the order reaches). Rule against AI: the rule wins. Still unsure: the best answer is taken, the piece is marked `unsure`, and the way goes on.
+
+Moods: `calm`, `glad`, `sad`, `angry`, `afraid`, `whisper`. Narration is `calm`.
+
+The calls run in one AI order of base (`AiOrders`), at most `2 + 3 × ceil(speech / 60)` (speech: the speech and thought pieces); a chapter over 150,000 characters asks for its figures in parts, one more call each. A person has one order at a time, so the next chapter waits for it. Without AI (off, not allowed, used up for good) the chapter keeps what the rules know, the rest is spoken by the narrator and marked `unsure`, and the page says why. A person can start the AI later.
+
+### 4. Voices
+- A voice is a description in English, made from what the AI said about the figure in a fixed sentence of strong words (the old woman, the girl of seventeen and the narrator in the wording picked by ear) that names the language of the story, and a seed. "Not ..." is not used (it did not help in the tests), and neither are words of the AI about pitch and age, which the sentence already says.
+- For a new figure the worker makes the calm clip with 4 seeds (made from the figure and its description, so a run again is the same). Code picks: not cut off, words right, length plausible, then the pitch closest to what sex and age suggest. The others stay as choices for the editor.
+- The clips of other moods are made with the chosen seed when a piece needs them.
+- A voice is kept for the whole story: the next chapter uses the same clips.
+
+### 5. Speak
+Pieces go in groups of up to 5 of one chapter. The worker listens to each result with a speech recogniser and compares the words (names of figures loosely: another spelling of the same sound is right). Wrong words: up to 2 more tries, the best is kept, and the piece is marked `sound` when it is still wrong.
+A sound is known by the hash of everything that made it (language, text, clip, engine version, roll); the engine version is a constant of the app and the seed of a line is `1000 + 10 × roll` (the worker takes the seeds after it for its own tries). Same hash, same sound: nothing is made twice, and a change in the editor makes only that piece again.
+
+### 6. Mix
+Code decides the pauses: 250 ms between pieces of a paragraph, 550 ms between paragraphs, 1400 ms at a break. The worker levels each sound, joins them and writes the M4B as Jularr's contract says (AAC-LC, index in front, genre `Hörspiel`).
+
+## Changing something
+
+| The person changes | Made again |
+|---|---|
+| speaker or mood of a piece | this sound (and a clip if the mood is new), mix |
+| the spoken text of a piece | this sound, mix |
+| "again" for a piece | this sound with the next roll, mix |
+| the voice of a figure | its clips, its sounds, mix |
+
+A piece set by a person is never changed by the AI again. The old audio play stays until the new one is done.
+
+## The worker
+
+A Python program in `worker/` on the PC with the graphics card. It only asks: the app never calls it, so it needs no open port. When the PC is off, the tasks wait.
+A machine key opens the door `/api/worker/v1` (an `ApiDoor`): made by an administrator in the settings (the button of the page confirms it), shown once, kept as a hash, taken back at any time; making a new one ends the old one. The worker sends it as `Authorization: Bearer <key>`. The worker reads address and key from its environment (`NOVEL_STUDIO_URL`, `NOVEL_STUDIO_KEY`).
+
+Everything is JSON in UTF-8 unless it says otherwise. Errors are base's `{"error": code, "message": ...}`.
+
+| Call | |
+|---|---|
+| `POST /tasks/take` `{"kinds":["clip","speak","mix"],"worker":"name"}` | `200` a task `{"id","kind","lease":300,"input":{...}}` or `204` |
+| `POST /tasks/{id}/alive` | `204`, the lease starts again; `410` when the task is no longer wanted: drop it |
+| `GET /sounds/{hash}` | the sound, `audio/flac` |
+| `PUT /tasks/{id}/files/{name}` | one file of the result (`audio/flac`, for the mix `audio/mp4`), at most 200 MB for the mix and 20 MB else; `204` |
+| `POST /tasks/{id}/done` `{"output":{...}}` | `204`; the files named in it must be there, else `409` |
+| `POST /tasks/{id}/failed` `{"code","message"}` | `204`; tried again, given up after 3 |
+
+The `id` of a task is its lease: a task that is given out again gets a new one, and every call with the old one, or after the 300 seconds without `alive`, is `410` (`task.gone`). A task whose lease ran out is given out again, and given up after 10 times. An output that does not fit the task is `400`, a file of the wrong type or name `400`, a file over the limit `413`. `name` is `[a-z0-9-]{1,60}`. The order in which tasks are given: all `clip`, then `speak`, then `mix`, the oldest chapter first, so the worker rarely changes its model.
+
+**`clip`**, one voice in one mood, several seeds
+```json
+{"language":"de","description":"A very old woman ...","mood":"calm","text":"Der Morgen war still ...","seeds":[11,12,13,14]}
+{"clips":[{"seed":11,"file":"clip-11","seconds":6.2,"pitch":182.4,"cut":false,"words":1.0}]}
+```
+`pitch` is the median in Hz, `cut` says it ended in the middle or ran into the limit, `words` is the share of words heard right (0 to 1).
+
+**`speak`**, up to 5 lines
+```json
+{"language":"de","names":["Kael","Mira"],"lines":[{"id":"17","text":"...","clip":"<hash>","clipText":"...","seed":1000}]}
+{"lines":[{"id":"17","file":"line-17","seconds":3.1,"words":1.0,"heard":"...","tries":1}]}
+```
+
+**`mix`**
+```json
+{"title":"Kapitel 3","album":"...","track":3,"language":"de","items":[{"id":"17","sound":"<hash>","pause":250}]}
+{"file":"play","seconds":812.4,"starts":[0.0,3.35]}
+```
+
+Sounds are FLAC, one channel, as the model makes them; the mix is made at 48 kHz.
+
+## Where it lies, and who may hear it
+
+The files lie under `BASE_DATA/novel/<story id>/`, named by their hash; a sweep removes the folder of a story that is gone (its person was deleted). The player asks `/studio/pieces/{id}/sound`, `/studio/figures/{id}/clips/{seed}` and `/studio/chapters/{id}/play`, only for the owner.

@@ -1,0 +1,13 @@
+# sound and model files never go into the repository
+*.flac
+*.wav
+*.mp3
+*.m4a
+*.m4b
+*.safetensors
+*.onnx
+*.pt
+*.bin
+models/
+cache/
+__pycache__/

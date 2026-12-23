@@ -1,0 +1,172 @@
+using Base.Core;
+using Base.Service;
+using Base.Web;
+
+namespace NovelStudio.Studio;
+
+/// <param name="Story">The story the chapter belongs to; null with <paramref name="StoryTitle"/> makes a new one.</param>
+/// <param name="Language">The language of a new story, <c>de</c> or <c>en</c>.</param>
+public sealed record NewChapter(string Title, string Text, Guid? Story = null, string? StoryTitle = null, string Language = "de");
+
+/// <summary>The one button (PIPELINE): the text is stored and the jobs are queued in the same write, so the chapter goes to the finished audio play by itself.</summary>
+[NoTool("the studio is worked by its pages")]
+public sealed class CreateChapter(Jobs jobs) : Service<NewChapter, Guid>
+{
+    public const int LongestText = 400_000;
+
+    public override ServiceInfo Info => new(Op.Write, Words.WritePermission);
+
+    private static (string Title, string Text, string StoryTitle, Validator Check) Clean(NewChapter input)
+    {
+        var v = new Validator();
+        var title = v.OptionalText("title", input.Title, 200);
+        // a browser sends line ends as CR LF; the splitter and the limit count one character for each
+        var text = v.Text("text", (input.Text ?? "").Replace("\r\n", "\n").Replace('\r', '\n'), LongestText, multiline: true);
+        if (v.Ok && Splitter.Split(text).Count == 0) v.Fail("text", Validator.Required);
+        var story = "";
+        if (input.Story is null)
+        {
+            story = v.OptionalText("storyTitle", input.StoryTitle, 200);
+            v.OneOf("language", input.Language, Words.Languages);
+        }
+        return (title, text, story, v);
+    }
+
+    /// <summary>The first line of the text when it looks like a heading (short, not somebody speaking), else null.</summary>
+    public static string? HeadingOf(string text)
+    {
+        var line = text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
+        if (line is null || line.Length > 60 || "\"'\u201e\u201c\u201d\u00bb\u00ab\u201a\u2018\u203a\u2039\u300c\u300e*-\u2014\u2013".Contains(line[0]) || line.Any(char.IsControl)) return null;
+        line = line.TrimEnd('.', ':', ',', ';', ' ');
+        return line.Any(char.IsLetterOrDigit) ? line : null;
+    }
+
+    protected override Error? Validate(NewChapter input) => Clean(input).Check.Error;
+
+    protected override async ValueTask<Result<Guid>> Run(Call<NewChapter> c)
+    {
+        var (title, text, storyTitle, _) = Clean(c.In);
+        var story = c.In.Story ?? Ids.New();
+        var heading = HeadingOf(text);
+        var language = c.In.Language;
+        if (c.In.Story is null)
+        {
+            if (storyTitle.Length == 0) storyTitle = heading ?? (language == "en" ? "New story" : "Neue Geschichte");
+            await c.Tx.ExecAsync("insert into stories (id, user_id, title, language) values ($1, $2, $3, $4)", c.Ct, story, c.UserId, storyTitle, language);
+            await StudioStore.AddNarratorAsync(c.Tx, story, language, c.Ct);
+        }
+        else
+        {
+            var found = await c.Tx.QueryAsync("select language from stories where id = $1 and user_id = $2 for update", static r => r.GetString(0), c.Ct, story, c.UserId);
+            if (found.Count == 0) return Error.NotFound();
+            language = found[0];
+        }
+        if (title.Length == 0) title = heading ?? "";
+        var id = Ids.New();
+        await c.Tx.ExecAsync("""
+            insert into chapters (id, story_id, number, title, body)
+            select $1, $2, coalesce(max(number), 0) + 1, case when $3 = '' then $5 || ' ' || (coalesce(max(number), 0) + 1) else $3 end, $4 from chapters where story_id = $2
+            """, c.Ct, id, story, title, text, language == "en" ? "Chapter" : "Kapitel");
+        await jobs.QueueAsync(c.Tx, SplitJob.Name, id.ToString("N"), ct: c.Ct);
+        return id;
+    }
+}
+
+/// <param name="After">The id of the last chapter of the page before.</param>
+public sealed record ChaptersQuery(Guid? After = null, int Limit = PageRequest.DefaultLimit);
+
+public sealed record ChapterHead(Guid Id, Guid Story, string StoryTitle, int Number, string Title, string State, string Ai, double? Seconds, int Pieces, int Sounds);
+
+/// <summary>The person's chapters, newest first, one bounded page.</summary>
+[NoTool("the studio is worked by its pages")]
+public sealed class ReadChapters : Service<ChaptersQuery, IReadOnlyList<ChapterHead>>
+{
+    public override ServiceInfo Info => new(Op.Read, Words.ReadPermission);
+
+    protected override async ValueTask<Result<IReadOnlyList<ChapterHead>>> Run(Call<ChaptersQuery> c) => await c.Sql.QueryAsync("""
+        select c.id, c.story_id, c.story_title, c.number, c.title, c.state, c.ai, p.seconds, n.pieces, n.sounds
+        from (select q.id, q.story_id, s.title as story_title, q.number, q.title, q.state, q.ai, q.play_id from chapters q join stories s on s.id = q.story_id
+              where s.user_id = $1 and ($2::uuid is null or q.id < $2) order by q.id desc limit $3) c
+        left join plays p on p.id = c.play_id
+        cross join lateral (select count(q.id)::int as pieces, count(x.hash)::int as sounds from pieces q left join sounds x on x.story_id = c.story_id and x.hash = q.sound where q.chapter_id = c.id) n
+        order by c.id desc
+        """, static r => new ChapterHead(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetString(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetDouble(7), r.GetInt32(8), r.GetInt32(9)),
+        c.Ct, c.UserId, c.In.After, Math.Clamp(c.In.Limit, 1, PageRequest.MaxLimit));
+}
+
+/// <param name="Sounds">How many pieces have their sound: the progress of the speaking.</param>
+/// <param name="Unsure">Pieces whose speaker is not sure.</param>
+/// <param name="WrongSound">Pieces whose sound still has wrong words.</param>
+/// <param name="PlaySeconds">The length of the audio play; null while there is none.</param>
+/// <param name="Spoken">Pieces that are speech or thought, and <paramref name="Asked"/> of them the AI has answered.</param>
+/// <param name="Voices">Figures the chapter uses, and <paramref name="Voiced"/> of them have their voice.</param>
+/// <param name="AiWait">The AI is used up or busy: the next try is then.</param>
+/// <param name="PcWorking">The worker holds a task of this story now.</param>
+/// <param name="PcSeen">The worker asked for work lately.</param>
+/// <param name="Figured">Pieces that a figure says, not the narrator.</param>
+/// <param name="LargeOrders">Large AI jobs are allowed now.</param>
+public sealed record ChapterView(Guid Id, Guid Story, string StoryTitle, int Number, string Title, string State, string Ai, string? AiNote, string? Error, int Pieces, int Sounds, int Unsure, int WrongSound, double? PlaySeconds,
+    int Spoken, int Asked, int Voices, int Voiced, DateTimeOffset? AiWait, bool PcWorking, bool PcSeen, int Figured, bool LargeOrders);
+
+/// <summary>One chapter with its progress and what it waits for.</summary>
+[NoTool("the studio is worked by its pages")]
+public sealed class ReadChapter(TimeProvider clock) : Service<Guid, ChapterView>
+{
+    /// <summary>A worker that asked within this time counts as there (it asks every few seconds, the time is stored at most once a minute).</summary>
+    public static readonly TimeSpan Lately = TimeSpan.FromMinutes(3);
+
+    public override ServiceInfo Info => new(Op.Read, Words.ReadPermission);
+
+    protected override async ValueTask<Result<ChapterView>> Run(Call<Guid> c)
+    {
+        var now = clock.GetUtcNow();
+        var rows = await c.Sql.QueryAsync("""
+            select c.id, s.id, s.title, c.number, c.title, c.state, c.ai, c.ai_note, c.error,
+              count(p.id)::int, count(n.hash)::int, (count(p.id) filter (where not p.sure))::int, (count(p.id) filter (where n.words < 1))::int, max(y.seconds),
+              (count(p.id) filter (where p.kind <> 'narration'))::int, (count(p.id) filter (where p.kind <> 'narration' and p.ai_done))::int,
+              (count(distinct p.figure_id))::int, (count(distinct p.figure_id) filter (where g.seed is not null))::int,
+              (select max(j.run_after) from jobs j where j.kind in ('novel.split', 'novel.figures', 'novel.label') and j.key = replace(c.id::text, '-', '') and j.state = 'waiting' and j.run_after > $3),
+              exists (select 1 from worker_tasks t where t.story_id = s.id and t.state = 'leased' and t.lease_until > $3),
+              exists (select 1 from worker_keys k where k.revoked_at is null and k.seen_at > $4),
+              (count(p.id) filter (where g.number > 0))::int,
+              exists (select 1 from instance_settings i where i.key = 'ai.order_calls' and i.value::text <> '0')
+            from chapters c join stories s on s.id = c.story_id
+            left join pieces p on p.chapter_id = c.id left join figures g on g.id = p.figure_id left join sounds n on n.story_id = s.id and n.hash = p.sound left join plays y on y.id = c.play_id
+            where c.id = $2 and s.user_id = $1 group by c.id, s.id
+            """, static r => new ChapterView(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetString(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7), r.IsDBNull(8) ? null : r.GetString(8),
+                r.GetInt32(9), r.GetInt32(10), r.GetInt32(11), r.GetInt32(12), r.IsDBNull(13) ? null : r.GetDouble(13),
+                r.GetInt32(14), r.GetInt32(15), r.GetInt32(16), r.GetInt32(17), r.IsDBNull(18) ? null : r.GetFieldValue<DateTimeOffset>(18), r.GetBoolean(19), r.GetBoolean(20), r.GetInt32(21), r.GetBoolean(22)), c.Ct, c.UserId, c.In, now, now - Lately);
+        return rows.Count == 1 ? rows[0] : Error.NotFound();
+    }
+}
+
+/// <param name="After">The number of the last piece of the page before (0: from the start).</param>
+public sealed record PiecesQuery(Guid Chapter, int After = 0, int Limit = 100, bool Unsure = false);
+
+/// <param name="Figure">The number of the figure that says it.</param>
+/// <param name="Start">The place of the piece in the chapter's text.</param>
+/// <param name="HasSound">The sound of the piece as it is now is made.</param>
+/// <param name="PlayStart">Where it begins in the audio play, in seconds; null when the play does not hold it.</param>
+public sealed record PieceView(Guid Id, int Number, string Kind, int Start, int Length, string Text, int? Figure, string Mood, bool Sure, bool ByPerson, bool HasSound, bool WrongSound, double? PlayStart, string? Speaker);
+
+/// <summary>The pieces of a chapter in order, one bounded page.</summary>
+[NoTool("the studio is worked by its pages")]
+public sealed class ReadPieces : Service<PiecesQuery, IReadOnlyList<PieceView>>
+{
+    public override ServiceInfo Info => new(Op.Read, Words.ReadPermission);
+
+    protected override async ValueTask<Result<IReadOnlyList<PieceView>>> Run(Call<PiecesQuery> c)
+    {
+        var rows = await c.Sql.QueryAsync("""
+            select p.id, p.number, p.kind, p.start, p.length, p.body, f.number, p.mood, p.sure, p.by_person, n.hash is not null, coalesce(n.words < 1, false), (y.starts ->> replace(p.id::text, '-', ''))::double precision, f.name
+            from chapters c join stories s on s.id = c.story_id and s.user_id = $1
+            left join pieces p on p.chapter_id = c.id and p.number > $3 and (not $5 or not p.sure)
+            left join figures f on f.id = p.figure_id left join sounds n on n.story_id = s.id and n.hash = p.sound left join plays y on y.id = c.play_id
+            where c.id = $2 order by p.number limit $4
+            """, static r => r.IsDBNull(0) ? null : new PieceView(r.GetGuid(0), r.GetInt32(1), r.GetString(2), r.GetInt32(3), r.GetInt32(4), r.GetString(5), r.IsDBNull(6) ? null : r.GetInt32(6),
+                r.GetString(7), r.GetBoolean(8), r.GetBoolean(9), r.GetBoolean(10), r.GetBoolean(11), r.IsDBNull(12) ? null : r.GetDouble(12), r.IsDBNull(13) ? null : r.GetString(13)),
+            c.Ct, c.UserId, c.In.Chapter, c.In.After, Math.Clamp(c.In.Limit, 1, 200), c.In.Unsure);
+        if (rows.Count == 0) return Error.NotFound();
+        return rows.OfType<PieceView>().ToList();
+    }
+}

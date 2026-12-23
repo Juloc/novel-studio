@@ -1,0 +1,219 @@
+"""The worker: asks the app for tasks and answers them with sound. See docs/WORKER.md."""
+import argparse
+import os
+import signal
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import urllib.parse
+
+import machine
+from door import Door, Offline, Refused, Rejected
+from errors import BadInput, Dropped, OutOfCardMemory, Stopping
+from models import DESIGN, FLOOR, Card, Listener, Voices
+
+KINDS = ["clip", "speak", "mix"]
+ALIVE_EVERY = 60
+
+
+def log(message):
+    print(time.strftime("%H:%M:%S"), message, flush=True)
+
+
+class Lease:
+    """Says "alive" beside the work and notices when the task is no longer wanted."""
+
+    def __init__(self, door, task, every=None):
+        self.door, self.task_id = door, task["id"]
+        self.every = every or min(ALIVE_EVERY, max(1, task.get("lease", 300) / 4))
+        self.dropped = threading.Event()
+        self._end = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        while not self._end.wait(self.every):
+            try:
+                self.door.alive(self.task_id)
+            except Dropped:
+                self.dropped.set()
+                return
+            except Exception as e:  # a lost connection: the next round tries again
+                log(f"alive did not arrive: {type(e).__name__}")
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *args):
+        self._end.set()
+
+
+class Runner:
+    def __init__(self, door, card, voices, listener, cache, stop, name="worker", poll=5.0, idle=300.0, alive=None):
+        self.door, self.card, self.voices, self.listener = door, card, voices, listener
+        self.cache, self.stop, self.name = cache, stop, name
+        self.poll, self.idle, self.alive = poll, idle, alive
+        self.lease = None
+        self._offline = self._short = False
+
+    def check(self):
+        if self.stop.is_set():
+            raise Stopping()
+        if self.lease and self.lease.dropped.is_set():
+            raise Dropped()
+
+    def wait(self, seconds):
+        self.stop.wait(seconds)
+        self.check()
+
+    def one(self):
+        """Asks once and does the task, if there is one. True when there was one."""
+        if not self.card.loaded and not self.card.fits(DESIGN):
+            if not self._short:
+                log(f"only {self.card.free():.1f} GB main memory free, taking no task for now")
+            self._short = True
+            return False
+        self._short = False
+        try:
+            task = self.door.take(KINDS, self.name)
+        except (Offline, Rejected, ValueError) as e:
+            if not self._offline:
+                log(f"the app cannot be asked: {e}")
+            self._offline = True
+            return False
+        if self._offline:
+            log("the app answers again")
+            self._offline = False
+        if task is None:
+            return False
+        self.do(task)
+        return True
+
+    def do(self, task):
+        from tasks import Work
+        started = time.monotonic()
+        log(f"task {task['id']} ({task.get('kind')})")
+        try:
+            with Lease(self.door, task, self.alive) as self.lease:
+                try:
+                    work = Work(self.door, self.voices, self.listener, self.cache, self.check, log)
+                    output = work.run(task)
+                    self.check()
+                    self.door.done(task["id"], output)
+                    log(f"task {task['id']} done in {time.monotonic() - started:.1f} s")
+                except (Dropped, Stopping, Refused, Offline):
+                    raise
+                except BadInput as e:
+                    self.fail(task, "bad_input", str(e))
+                except OutOfCardMemory:
+                    self.card.drop()
+                    self.fail(task, "out_of_memory", "the graphics card has not enough memory")
+                except Rejected as e:
+                    self.fail(task, "rejected", f"the app answered {e}")
+                except Exception as e:
+                    traceback.print_exc()
+                    self.card.drop()
+                    self.fail(task, "worker_error", type(e).__name__)  # no more: a message may hold local paths
+        except Dropped:
+            log(f"task {task['id']} is no longer wanted")
+        except Stopping:
+            log(f"stopped in task {task['id']}; the app gives it out again when its lease ends")
+        except Offline as e:
+            log(f"task {task['id']} given up, the app cannot be reached: {e}")
+        finally:
+            self.lease = None
+            self.card.used = time.monotonic()
+
+    def fail(self, task, code, message):
+        log(f"task {task['id']} failed: {code}: {message}")
+        try:
+            self.door.failed(task["id"], code, message[:500])
+        except Rejected as e:
+            log(f"the app did not take the failure: {e}")
+
+    def run(self):
+        while not self.stop.is_set():
+            if self.one():
+                continue
+            if self.card.squeezed:
+                self.card.relieve()
+            if (self.card.loaded or not self.card.beside) and time.monotonic() - self.card.used > self.idle:
+                self.card.rest()
+            self.stop.wait(self.poll)
+        self.card.drop()
+
+
+def arguments(argv=None):
+    parser = argparse.ArgumentParser(description="Novel Studio worker. NOVEL_STUDIO_URL and NOVEL_STUDIO_KEY "
+                                                 "come from the environment.")
+    parser.add_argument("--name", default="worker", help="name shown in the app: a-z, 0-9 and -")
+    parser.add_argument("--models", help="folder of the models (sets HF_HOME)")
+    parser.add_argument("--cache", default=os.path.join(tempfile.gettempdir(), "novel-studio-worker"),
+                        help="folder for fetched sounds")
+    parser.add_argument("--poll", type=float, default=5.0, help="seconds between two asks when idle")
+    parser.add_argument("--idle-minutes", type=float, default=5.0, help="a model is let go after this idle time")
+    parser.add_argument("--min-free-gb", type=float, default=FLOOR,
+                        help="main memory in GB that stays free: nothing is loaded that would take more")
+    args = parser.parse_args(argv)
+    import re
+    if not re.fullmatch(r"[a-z0-9-]{1,60}", args.name):
+        parser.error("--name: 1 to 60 of a-z, 0-9 and -")
+    return args
+
+
+def main(argv=None):
+    args = arguments(argv)
+    url, key = os.environ.get("NOVEL_STUDIO_URL", ""), os.environ.get("NOVEL_STUDIO_KEY", "")
+    if not url or not key:
+        log("set NOVEL_STUDIO_URL and NOVEL_STUDIO_KEY")
+        return 2
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc or parts.username or parts.password:
+        log("NOVEL_STUDIO_URL must be an http or https address without a name or password in it")
+        return 2
+    if parts.scheme == "http" and parts.hostname not in ("localhost", "127.0.0.1", "::1"):
+        log("warning: without https the key crosses the network readable")
+    if args.models:
+        os.environ["HF_HOME"] = os.path.abspath(args.models)  # before the model libraries are imported
+    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    machine.lower_priority()
+
+    stop = threading.Event()
+
+    def on_signal(number, frame):
+        if stop.is_set():
+            raise KeyboardInterrupt()  # asked twice: now
+        stop.set()
+        log("stopping after the current step")
+
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), on_signal)
+
+    runner = None
+    card = Card(log, lambda seconds: runner.wait(seconds), args.min_free_gb)
+    runner = Runner(Door(url, key, stop), card, Voices(card), Listener(card), args.cache, stop, args.name,
+                    args.poll, args.idle_minutes * 60)
+
+    def guard():
+        while not stop.wait(1):
+            card.watch(time.monotonic())
+
+    threading.Thread(target=guard, daemon=True).start()
+    log("ready")
+    try:
+        runner.run()
+    except Refused as e:
+        log(f"{e}: make a new key in the app's settings")
+        return 3
+    except KeyboardInterrupt:
+        return 130
+    log("stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

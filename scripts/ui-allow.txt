@@ -1,0 +1,2 @@
+css	src/NovelStudio/Pages/Studio/ChapterPage.css	a.row[aria-current="true"]
+css	src/NovelStudio/Pages/Studio/NewChapterPage.css	textarea[name="text"]

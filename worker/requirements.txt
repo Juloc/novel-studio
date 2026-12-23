@@ -1,0 +1,21 @@
+# Python 3.12. The exact versions in use (2026-12-22).
+# torch and torchaudio are the CUDA 12.8 builds: install with
+#   --extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.9.1+cu128
+torchaudio==2.9.1+cu128
+# tried with the source checkout of QwenLM/Qwen3-TTS at commit 022e286, which calls itself 0.1.1
+qwen-tts==0.1.1
+transformers==4.57.3
+accelerate==1.12.0
+huggingface-hub==0.36.2
+safetensors==0.8.0
+tokenizers==0.22.2
+einops==0.8.2
+onnxruntime==1.32.0
+sox==1.5.0
+librosa==1.0.1
+numpy==2.5.5
+scipy==1.18.1
+soundfile==0.14.0
+soxr==1.2.0
+imageio-ffmpeg==0.8.2

@@ -1,0 +1,156 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Base.Core;
+using Base.Data;
+using Base.Service;
+using Base.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using NovelStudio.Studio;
+
+namespace NovelStudio.Tests;
+
+/// <summary>A stand-in for the AI: it knows the two made-up figures, names Mira for every piece and is unsure about thoughts at first.</summary>
+internal sealed partial class StandInAi : IChapterAi
+{
+    public List<string> Purposes { get; } = [];
+    public bool Stopped { get; set; }
+    public bool UsedUp { get; set; }
+
+    public ValueTask<Result<Guid>> StartAsync(SqlTx tx, Guid person, int calls, CancellationToken ct) => ValueTask.FromResult<Result<Guid>>(Guid.NewGuid());
+
+    public Task FinishAsync(Guid order, CancellationToken ct) => Task.CompletedTask;
+
+    [GeneratedRegex(@"Asked pieces: ([0-9, ]+)")]
+    private static partial Regex Asked();
+
+    public Task<Result<string>> AskAsync(Guid order, string purpose, string system, string text, CancellationToken ct)
+    {
+        Purposes.Add(purpose);
+        if (UsedUp) throw new JobLaterException(DateTimeOffset.UtcNow.AddHours(1));
+        if (Stopped) return Task.FromResult<Result<string>>(AiCodes.OrderStoppedError());
+        if (purpose == ChapterAi.FiguresPurpose)
+            return Task.FromResult<Result<string>>("""{"new":[{"name":"Mira","sex":"female","age":"adult","voice":"warm"},{"name":"Kael","sex":"male","age":"old","voice":"rough"}]}""");
+        var alone = Asked().Match(text).Groups[1].Value.Split(',').Length == 1;
+        var labels = Asked().Match(text).Groups[1].Value.Split(',', StringSplitOptions.TrimEntries).Select(n =>
+        {
+            var thought = text.Contains($"[{n}] thought");
+            return $"[{n},1,\"{(thought ? "afraid" : "glad")}\",{(thought && !alone ? "false" : "true")}]";
+        });
+        return Task.FromResult<Result<string>>("[" + string.Join(",", labels) + "]");
+    }
+}
+
+/// <summary>The app with a member who owns the chapters, an administrator, a worker key and helpers to run the jobs and to call services as a person.</summary>
+internal sealed class StudioKit : IAsyncDisposable
+{
+    public const string Text = "Der Morgen war grau.\n„Komm“, sagte Mira, „jetzt.“\n‚Ob er wohl kommt?‘\n***\nKael rief: »Warte!«\n";
+
+    public AppKit App { get; private set; } = null!;
+    public (Guid Id, string Token) Owner { get; private set; }
+    public (Guid Id, string Token) Admin { get; private set; }
+    public string Key { get; private set; } = "";
+
+    public static async Task<StudioKit> StartAsync(IChapterAi? ai = null)
+    {
+        var app = await AppKit.StartAsync(background: false, services: ai is null ? null : s => s.TryAddSingleton(ai));
+        var kit = new StudioKit { App = app, Owner = await app.AddPersonAsync("Test Owner", "member"), Admin = await app.AddPersonAsync("Test Admin", "admin") };
+        kit.Key = WorkerKeys.NewKey();
+        await kit.SqlAsync("insert into worker_keys (id, hash, created_by) values ($1, $2, $3)", Ids.New(), WorkerKeys.Hash(kit.Key), kit.Admin.Id);
+        return kit;
+    }
+
+    public T Service<T>() where T : notnull => App.App.Services.GetRequiredService<T>();
+
+    public async Task<Result<TOut>> AsAsync<TIn, TOut>(string token, Service<TIn, TOut> service, TIn input)
+    {
+        await using var requests = App.App.Services.CreateAsyncScope();
+        var scope = requests.ServiceProvider.GetRequiredService<RequestScope>();
+        scope.Enter();
+        await scope.ResolveCallerAsync(token, TestContext.Current.CancellationToken);
+        return await scope.Run(service, input, TestContext.Current.CancellationToken);
+    }
+
+    public async Task<Guid> CreateAsync(string text = Text) =>
+        (await AsAsync(Owner.Token, Service<CreateChapter>(), new NewChapter("Kapitel 1", text, StoryTitle: "Die Brücke"))).Value;
+
+    public async Task RunJobsAsync()
+    {
+        var jobs = Service<JobWorker>();
+        while (await jobs.RunOnceAsync(TestContext.Current.CancellationToken)) { }
+    }
+
+    public async Task<ChapterView> ReadAsync(Guid chapter) => (await AsAsync(Owner.Token, Service<ReadChapter>(), chapter)).Value;
+
+    public async Task<IReadOnlyList<PieceView>> PiecesAsync(Guid chapter) => (await AsAsync(Owner.Token, Service<ReadPieces>(), new PiecesQuery(chapter))).Value;
+
+    public async Task<T?> SqlAsync<T>(string sql, params object[] args) => await App.Data.ScalarAsync<T>(sql, TestContext.Current.CancellationToken, args);
+
+    public Task<int> SqlAsync(string sql, params object[] args) => App.Data.ExecAsync(sql, TestContext.Current.CancellationToken, args);
+
+    public async Task<HttpResponseMessage> DoorAsync(HttpMethod method, string path, HttpContent? content = null, string? key = null)
+    {
+        var request = new HttpRequestMessage(method, WorkerDoor.Prefix + path) { Content = content };
+        if ((key ?? Key).Length > 0) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key ?? Key);
+        return await App.Client.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+
+    public Task<HttpResponseMessage> TakeAsync(string? key = null) => DoorAsync(HttpMethod.Post, "/tasks/take", JsonContent.Create(new { kinds = Words.TaskKinds, worker = "test" }), key);
+
+    public static HttpContent Audio(bool mix, int length = 16)
+    {
+        var bytes = new byte[length];
+        (mix ? "\0\0\0\u0018ftyp"u8 : "fLaC"u8).CopyTo(bytes);
+        var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = new MediaTypeHeaderValue(mix ? "audio/mp4" : "audio/flac");
+        return content;
+    }
+
+    /// <summary>A worker that does every task with made-up files and numbers; returns the kinds in the order it got them.</summary>
+    public async Task<List<string>> WorkAsync(Func<string, JsonElement, bool>? only = null)
+    {
+        var done = new List<string>();
+        while (true)
+        {
+            var response = await TakeAsync();
+            if (response.StatusCode == HttpStatusCode.NoContent) return done;
+            response.EnsureSuccessStatusCode();
+            var task = await response.Content.ReadFromJsonAsync<JsonElement>();
+            var (id, kind, input) = (task.GetProperty("id").GetGuid(), task.GetProperty("kind").GetString()!, task.GetProperty("input"));
+            done.Add(kind);
+            Assert.Equal(HttpStatusCode.NoContent, (await DoorAsync(HttpMethod.Post, $"/tasks/{id}/alive")).StatusCode);
+            object output;
+            async Task Put(string name) => Assert.Equal(HttpStatusCode.NoContent, (await DoorAsync(HttpMethod.Put, $"/tasks/{id}/files/{name}", Audio(kind == "mix"))).StatusCode);
+            switch (kind)
+            {
+                case "clip":
+                    var seeds = input.GetProperty("seeds").EnumerateArray().Select(s => s.GetInt32()).ToList();
+                    foreach (var seed in seeds) await Put($"clip-{seed}");
+                    output = new { clips = seeds.Select((s, i) => new { seed = s, file = $"clip-{s}", seconds = 6.0, pitch = 100.0 + 40 * i, cut = false, words = 1.0 }) };
+                    break;
+                case "speak":
+                    var lines = input.GetProperty("lines").EnumerateArray().ToList();
+                    foreach (var line in lines)
+                    {
+                        var clip = await DoorAsync(HttpMethod.Get, "/sounds/" + line.GetProperty("clip").GetString());
+                        Assert.Equal("audio/flac", clip.Content.Headers.ContentType!.MediaType);
+                        await Put("line-" + line.GetProperty("id").GetString());
+                    }
+                    output = new { lines = lines.Select(l => new { id = l.GetProperty("id").GetString(), file = "line-" + l.GetProperty("id").GetString(), seconds = 2.0, words = 1.0, heard = l.GetProperty("text").GetString(), tries = 1 }) };
+                    break;
+                default:
+                    var count = input.GetProperty("items").GetArrayLength();
+                    await Put("play");
+                    output = new { file = "play", seconds = count * 2.0, starts = Enumerable.Range(0, count).Select(i => i * 2.0) };
+                    break;
+            }
+            var finished = await DoorAsync(HttpMethod.Post, $"/tasks/{id}/done", JsonContent.Create(new { output }));
+            Assert.Equal(HttpStatusCode.NoContent, finished.StatusCode);
+        }
+    }
+
+    public async ValueTask DisposeAsync() => await App.DisposeAsync();
+}

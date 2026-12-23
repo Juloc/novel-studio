@@ -1,0 +1,200 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.RegularExpressions;
+using Base.Service;
+using Base.Web;
+using NovelStudio.Studio;
+
+namespace NovelStudio.Tests;
+
+/// <summary>The pages of the studio as a browser uses them: forms with their token and origin, what belongs to whom, and the budgets of the pages with an id.</summary>
+public sealed partial class StudioPagesTests
+{
+    [GeneratedRegex("name=\"" + RequestChecks.TokenField + "\" value=\"([^\"]+)\"")]
+    private static partial Regex Token();
+
+    private static async Task<HttpResponseMessage> GetAsync(StudioKit kit, string url, string session) => await kit.App.Client.SendAsync(kit.App.Get(url, session), TestContext.Current.CancellationToken);
+
+    private static async Task<string> HtmlAsync(StudioKit kit, string url, string session)
+    {
+        var response = await GetAsync(kit, url, session);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"{url} answered {(int)response.StatusCode}");
+        return await response.Content.ReadAsStringAsync();
+    }
+
+    /// <summary>A form sent from the app's own page: the token of <paramref name="from"/> and the origin, as the browser sends them.</summary>
+    private static async Task<HttpResponseMessage> PostAsync(StudioKit kit, string from, string url, string session, params (string, string)[] fields)
+    {
+        var token = Token().Match(await HtmlAsync(kit, from, session));
+        Assert.True(token.Success, from + " holds no form token");
+        var request = kit.App.Get(url, session);
+        request.Method = HttpMethod.Post;
+        request.Headers.Add("Origin", "http://localhost");
+        request.Content = new FormUrlEncodedContent(fields.Append((RequestChecks.TokenField, token.Groups[1].Value)).Select(f => new KeyValuePair<string, string>(f.Item1, f.Item2)));
+        return await kit.App.Client.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+
+    private static Guid Made(HttpResponseMessage response)
+    {
+        Assert.True((int)response.StatusCode is 302 or 303, $"the form answered {(int)response.StatusCode}");
+        return Guid.Parse(response.Headers.Location!.OriginalString.Split('?')[0].Split('/')[^1]);
+    }
+
+    [Fact]
+    public async Task A_chapter_sent_through_the_form_gets_its_titles_by_itself_and_becomes_an_audio_play()
+    {
+        await using var kit = await StudioKit.StartAsync(new StandInAi());
+        var who = kit.Owner.Token;
+        var chapter = Made(await PostAsync(kit, "/chapters/new", "/chapters/new", who, ("story", "new"), ("storyTitle", ""), ("language", "de"), ("title", ""), ("text", "Die Brücke\r\n\r\n" + StudioKit.Text)));
+        await kit.RunJobsAsync();
+        var running = await HtmlAsync(kit, "/chapters/" + chapter, who);
+        Assert.Contains("data-job=\"running\"", running);
+        Assert.Contains("data-job", await HtmlAsync(kit, "/parts/chapters/" + chapter, who));
+        await kit.WorkAsync();
+
+        var view = await kit.ReadAsync(chapter);
+        Assert.Equal(("Die Brücke", "Die Brücke", Words.Done), (view.Title, view.StoryTitle, view.State));
+        var done = await HtmlAsync(kit, "/chapters/" + chapter, who);
+        Assert.Contains("/studio/chapters/" + chapter + "/play?download=1", done);
+        Assert.Contains("Mira", done);
+        var download = await GetAsync(kit, "/studio/chapters/" + chapter + "/play?download=1", who);
+        Assert.Equal("attachment", download.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.Contains("Die Brücke", await HtmlAsync(kit, "/", who));
+
+        // the bell rang once, with a link to the chapter
+        Assert.Equal(1L, await kit.SqlAsync<long>("select count(*) from notifications where link = $1", "/chapters/" + chapter));
+
+        // without a title and without a heading: "Kapitel 2" of the same story
+        var second = Made(await PostAsync(kit, "/chapters/new", "/chapters/new", who, ("story", view.Story.ToString()), ("title", ""), ("text", "„Halt!“, rief Mira.")));
+        Assert.Equal("Kapitel 2", (await kit.ReadAsync(second)).Title);
+    }
+
+    [Fact]
+    public async Task A_text_file_is_put_into_the_field_and_a_file_that_is_no_text_is_refused()
+    {
+        await using var kit = await StudioKit.StartAsync();
+        var who = kit.Owner.Token;
+        var good = await UploadAsync(kit, who, "\uFEFFDer Morgen war grau."u8.ToArray());
+        Assert.Contains("Der Morgen war grau.", good);
+        var bad = await UploadAsync(kit, who, [0x80, 0xFE, 0xFF, 0x00]);
+        Assert.Contains("Das ist keine lesbare Textdatei", bad);
+    }
+
+    private static async Task<string> UploadAsync(StudioKit kit, string who, byte[] bytes)
+    {
+        var token = Token().Match(await HtmlAsync(kit, "/chapters/new", who)).Groups[1].Value;
+        var request = kit.App.Get("/chapters/new", who);
+        request.Method = HttpMethod.Post;
+        request.Headers.Add("Origin", "http://localhost");
+        var file = new ByteArrayContent(bytes);
+        file.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
+        request.Content = new MultipartFormDataContent { { new StringContent(token), RequestChecks.TokenField }, { file, "file", "chapter.txt" } };
+        var response = await kit.App.Client.SendAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Without_the_AI_everything_can_be_done_by_hand()
+    {
+        await using var kit = await StudioKit.StartAsync();          // a new person has the AI off
+        var who = kit.Owner.Token;
+        var chapter = await kit.CreateAsync();
+        await kit.RunJobsAsync();
+        await kit.WorkAsync();
+        var view = await kit.ReadAsync(chapter);
+        Assert.Contains("Die KI war aus. Darum liest", WebUtility.HtmlDecode(await HtmlAsync(kit, "/chapters/" + chapter, who)));
+
+        var voices = "/stories/" + view.Story + "/voices";
+        var add = await PostAsync(kit, "/stories/" + view.Story + "/figures/new", "/stories/" + view.Story + "/figures/new", who, ("name", "Mira"), ("sex", "female"), ("age", "teen"));
+        Assert.True((int)add.StatusCode is 302 or 303);
+        var mira = (await kit.AsAsync(who, kit.Service<ReadFigures>(), view.Story)).Value.Single(f => f.Name == "Mira");
+        var piece = (await kit.PiecesAsync(chapter))[1];
+        var here = "/chapters/" + chapter + "/pieces/" + piece.Id;
+        var saved = await PostAsync(kit, here, here, who, ("figure", mira.Number.ToString()), ("mood", "glad"), ("text", piece.Text));
+        Assert.True((int)saved.StatusCode is 302 or 303);
+        Assert.Equal(["clip", "speak", "mix"], (await kit.WorkAsync()).Distinct());
+
+        var page = "/stories/" + view.Story + "/figures/" + mira.Id;
+        Assert.True((int)(await PostAsync(kit, page, page, who, ("do", "choose"), ("seed", (await kit.AsAsync(who, kit.Service<ReadFigures>(), view.Story)).Value.Single(f => f.Name == "Mira").Seeds[1].Seed.ToString()))).StatusCode is 302 or 303);
+        await kit.WorkAsync();
+        Assert.True((int)(await PostAsync(kit, page, page, who, ("do", "figure"), ("name", "Mirabel"), ("sex", "female"), ("age", "old"))).StatusCode is 302 or 303);
+        await kit.WorkAsync();
+        var changed = (await kit.AsAsync(who, kit.Service<ReadFigures>(), view.Story)).Value.Single(f => f.Name == "Mirabel");
+        Assert.Equal(("old", "Mira"), (changed.Age, changed.Aliases.Single()));
+        Assert.Equal(Words.Done, (await kit.ReadAsync(chapter)).State);
+        Assert.Contains("Mirabel", await HtmlAsync(kit, voices, who));
+        // a figure speaks now: the notice no longer says that the narrator reads everything
+        var after = WebUtility.HtmlDecode(await HtmlAsync(kit, "/chapters/" + chapter, who));
+        Assert.Contains("nur dort erkannt", after);
+        Assert.DoesNotContain("Darum liest der Erzähler alles.", after);
+    }
+
+    [Fact]
+    public async Task Another_person_neither_sees_nor_changes_a_chapter_and_the_pages_keep_their_budgets()
+    {
+        await using var kit = await StudioKit.StartAsync(new StandInAi());
+        var other = await kit.App.AddPersonAsync("Test Other", "member");
+        var chapter = await kit.CreateAsync();
+        await kit.RunJobsAsync();
+        await kit.WorkAsync();
+        var view = await kit.ReadAsync(chapter);
+        var piece = (await kit.PiecesAsync(chapter))[1];
+        var mira = (await kit.AsAsync(kit.Owner.Token, kit.Service<ReadFigures>(), view.Story)).Value.Single(f => f.Name == "Mira");
+        var (c, s) = ("/chapters/" + chapter, "/stories/" + view.Story);
+        string[] pages = [c, c + "/edit", c + "/edit?filter=unsure", c + "/pieces/" + piece.Id, c + "/delete", s + "/voices", s + "/figures/new", s + "/figures/" + mira.Id];
+
+        foreach (var url in pages)
+        {
+            var mine = await GetAsync(kit, url, kit.Owner.Token);
+            Assert.True(mine.StatusCode == HttpStatusCode.OK, $"{url} answered {(int)mine.StatusCode}");
+            var counts = Regex.Match(mine.Headers.GetValues("X-Base-Counts").Single(), @"calls=(\d+), trips=(\d+), statements=\d+, bytes=(\d+)");
+            Assert.True(int.Parse(counts.Groups[1].Value) <= 3 && int.Parse(counts.Groups[2].Value) <= 3 && int.Parse(counts.Groups[3].Value) <= 100_000, $"{url}: {counts.Value}");
+            Assert.True((await GetAsync(kit, url, other.Token)).StatusCode == HttpStatusCode.NotFound, url + " opens for another person");
+        }
+        foreach (var url in new[] { "/parts/chapters/" + chapter, "/studio/chapters/" + chapter + "/play", "/studio/pieces/" + piece.Id + "/sound", "/studio/figures/" + mira.Id + "/clips/" + mira.Seeds[0].Seed })
+            Assert.True((await GetAsync(kit, url, other.Token)).StatusCode == HttpStatusCode.NotFound, url + " opens for another person");
+        Assert.DoesNotContain(view.Title, await HtmlAsync(kit, "/", other.Token));
+
+        // the other person's own token, from a page they may open, sent to the owner's addresses
+        (string Url, (string, string)[] Fields)[] changes =
+        [
+            (c, [("do", "retry")]), (c, [("do", "ai")]), (c + "/delete", []), (c + "/pieces/" + piece.Id, [("figure", "0"), ("mood", "sad"), ("text", "Nein.")]),
+            (s + "/figures/new", [("name", "Fremd"), ("sex", "male"), ("age", "old")]), (s + "/figures/" + mira.Id, [("do", "figure"), ("name", "Fremd"), ("sex", "male"), ("age", "old")]),
+        ];
+        foreach (var (url, fields) in changes)
+        {
+            var response = await PostAsync(kit, "/chapters/new", url, other.Token, fields);
+            Assert.True((int)response.StatusCode is 403 or 404, $"{url} answered another person with {(int)response.StatusCode}");
+        }
+        Assert.Equal((Words.Done, 7), ((await kit.ReadAsync(chapter)).State, (await kit.PiecesAsync(chapter)).Count));
+        Assert.Equal("glad", (await kit.PiecesAsync(chapter))[1].Mood);
+        Assert.Equal(["Mira"], (await kit.AsAsync(kit.Owner.Token, kit.Service<ReadFigures>(), view.Story)).Value.Where(f => f.Number == mira.Number).Select(f => f.Name));
+        var missing = await PostAsync(kit, "/chapters/new", "/chapters/new", other.Token, ("story", view.Story.ToString()), ("text", "Hallo."));
+        Assert.True((int)missing.StatusCode is 404 or 200, "a chapter in another person's story");
+        Assert.Equal(1L, await kit.SqlAsync<long>("select count(*) from chapters"));
+
+        // the owner removes it, and with the last chapter nothing of it is left to open
+        Assert.True((int)(await PostAsync(kit, c + "/delete", c + "/delete", kit.Owner.Token)).StatusCode is 302 or 303);
+        Assert.Equal(HttpStatusCode.NotFound, (await GetAsync(kit, c, kit.Owner.Token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_key_of_the_speaking_program_is_shown_once()
+    {
+        await using var kit = await StudioKit.StartAsync();
+        var who = kit.Admin.Token;
+        var made = await PostAsync(kit, "/settings/worker", "/settings/worker", who, ("do", "make"), (StepUpRule.ButtonField, MakeWorkerKey.Purpose));
+        Assert.Equal(HttpStatusCode.OK, made.StatusCode);
+        var key = Regex.Match(await made.Content.ReadAsStringAsync(), "nsw_[A-Za-z0-9_-]+").Value;
+        Assert.NotEmpty(key);
+        Assert.DoesNotContain("nsw_", await HtmlAsync(kit, "/settings/worker", who));
+        Assert.Equal(HttpStatusCode.NoContent, (await kit.TakeAsync(key)).StatusCode);
+        Assert.True((await kit.AsAsync(who, kit.Service<ReadWorkerKey>(), default)).Value.Lately);
+        Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync(kit, "/settings/worker", kit.Owner.Token)).StatusCode);
+
+        // large AI jobs are allowed on the same page
+        Assert.True((int)(await PostAsync(kit, "/settings/worker", "/settings/worker", who, ("do", "orders"), ("allow", "1"))).StatusCode is 302 or 303);
+        Assert.Contains("1000", await kit.SqlAsync<string>("select value::text from instance_settings where key = 'ai.order_calls'"));
+    }
+}

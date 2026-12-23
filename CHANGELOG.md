@@ -1,0 +1,15 @@
+# Changelog
+
+Versions follow SemVer. The version stands in `Directory.Build.props`.
+
+## 0.1.0-dev.2 (2026-12-23)
+
+- Can be installed from the store: `store/install.json`, and GitHub builds the image from a version tag.
+- The prototype is not in the repository any more.
+
+## 0.1.0-dev.1 (2026-12-22)
+
+- A chapter text becomes an audio play by itself: split, figures, speakers and moods, voices, speaking and mixing in background jobs; the worker on the PC takes its tasks through `/api/worker/v1`.
+- Pages: chapters, new chapter (text or text file), one chapter with its progress, player, text and download, improving sentence by sentence, figures and voices, the speaking program's key, guided setup, a bell message when a play is ready or failed.
+- The example list of the start app is gone, with its pages, tables and files.
+- Built on base 2.0.1-dev.70.

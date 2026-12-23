@@ -1,0 +1,21 @@
+{
+  "label": "Novel Studio",
+  "summary": {
+    "de": "Ein Kapitel einfügen und als Hörspiel mit eigenen Stimmen hören",
+    "en": "Paste a chapter and hear it as an audio play, every figure with a voice of its own"
+  },
+  "symbol": "headphones",
+  "image": "ghcr.io/juloc/novel-studio",
+  "compose": "services:\n  novel-studio:\n    image: {{image}}\n    pull_policy: missing\n    restart: unless-stopped\n    environment:\n      BASE_DB: ${DB_CONNECTION}\n      BASE_PROXY_TRUSTED: caddy\n    volumes:\n      - data:/data\n    networks:\n      - default\n      - proxy\n      - db-apps\nvolumes:\n  data:\nnetworks:\n  proxy:\n    external: true\n  db-apps:\n    external: true\n",
+  "service": "novel-studio",
+  "port": 8080,
+  "database": true,
+  "reach": "home",
+  "protected": false,
+  "exceptions": [],
+  "data_volume": "data",
+  "data_user": 1654,
+  "hub_scopes": [
+    "ai"
+  ]
+}

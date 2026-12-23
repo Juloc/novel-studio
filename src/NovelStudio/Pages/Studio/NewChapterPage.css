@@ -1,0 +1,3 @@
+/* Stopgap for base (CODE-07, KIT-07): a field of base's Multiline kind is one line high while empty (field-sizing) and as high as its text, so the big field of a chapter would be a slit, and a pasted chapter
+ * would push the button thousands of lines down. Listed in scripts/ui-allow.txt; goes when base lets a form field say its height. */
+textarea[name="text"] { min-height: 14em; max-height: 55vh; overflow: auto; }

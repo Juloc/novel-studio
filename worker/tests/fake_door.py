@@ -79,7 +79,7 @@ class FakeDoor:
                     return self.answer(204)
                 if parts[2] == "done":
                     output = json.loads(body)["output"]
-                    named = [e["file"] for e in output.get("clips", output.get("lines", []))]
+                    named = [e["file"] for e in output.get("clips", output.get("lines", [])) if "file" in e]
                     named += [output["file"]] if "file" in output else []
                     if any(n not in door.files.get(task_id, {}) for n in named):
                         return self.answer(409, {"error": "files_missing", "message": "no"})

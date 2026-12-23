@@ -53,11 +53,16 @@ class Card:
         self._imported = False
         self._limited = False
         self.resumed = lambda: None  # told when a wait for main memory is over
+        self.loading = lambda on: None  # told before and after a voice model is loaded
+        self.short = None  # (free, needed) in GB of the last wait for main memory
+
+    def need(self, name):
+        """The free main memory in GB it takes to load it and keep the floor."""
+        return NEEDS[name] + (0.0 if self._imported else LIBRARIES) + self.floor
 
     def fits(self, name):
         """Whether loading it leaves the floor free."""
-        need = NEEDS[name] + (0.0 if self._imported else LIBRARIES)
-        return self.free() - need >= self.floor
+        return self.free() >= self.need(name)
 
     def watch(self, now):
         """Called every second by the guard."""
@@ -91,15 +96,21 @@ class Card:
         if not self._room(name):
             self._take_turns("main memory")
             return self.get(name)
-        self._libraries()
-        self._imported = True
+        voice = name != LISTEN
+        if voice:
+            self.loading(True)
         try:
+            self._libraries()
+            self._imported = True
             with self.memory(), machine.trimming():
                 model = self._load(name)
         except OutOfCardMemory:
             if not self.loaded:
                 raise
             model = None
+        finally:
+            if voice:
+                self.loading(False)
         if model is None:
             self._take_turns("the card")
             return self.get(name)
@@ -116,6 +127,7 @@ class Card:
             if waits == 0:
                 self.log(f"waiting for main memory, {self.free():.1f} GB free")
             waits += 1
+            self.short = (self.free(), self.need(name))
             self.wait(10)
         if waits:
             self.resumed()

@@ -86,7 +86,8 @@ with the address. The app reads it from `program/NovelStudioSpeaker.exe` beside 
   parts, install them, load the voices) with their amounts, the whole in percent, the speed and the time left. Speaking shows the
   chapter, the sentence, the time left and what comes next, and the switches *pause for games* and *start with Windows*, and the folder.
 - Then it runs `python main.py --events` as a child in a job object, so the child never outlives it. The worker writes one JSON
-  line per change: `{"state":"ready|working|waiting|offline|refused","kind":"clip|speak|mix"}`. A worker that ends by itself is
+  line per change: `{"state":"ready|working|waiting|offline|refused","kind":"clip|speak|mix"}`, with `"loading":true` while a voice model
+  is loaded and `"free"` and `"need"` (GB of main memory) while it waits for memory; a program that does not know them ignores them. A worker that ends by itself is
   started again after 5, 30, 120 seconds; after three times in ten minutes it is a `problem`.
 - Games go first (a switch, on at the start): while a game or anything else fills the whole screen, it pauses, lets go of the graphics card within 30 seconds, and
   goes on by itself one minute after. The app sees `waiting`.

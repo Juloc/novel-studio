@@ -22,7 +22,15 @@ insert into chapters (id, story_id, number, title, body, state, ai, ai_note, err
   ('00000000-0000-7000-8000-000000005c03', '00000000-0000-7000-8000-0000000005a1', 3, 'Nebel', 'Text', 'failed', 'done', null, 'lost', true, true, now() - interval '3 days'),
   ('00000000-0000-7000-8000-000000005c04', '00000000-0000-7000-8000-0000000005a1', 4, 'Die Nacht', 'Text', 'voices', 'done', null, null, true, true, now() - interval '2 hours'),
   ('00000000-0000-7000-8000-000000005c05', '00000000-0000-7000-8000-0000000005a1', 5, 'Am Morgen', 'Text', 'speaking', 'done', null, null, true, true, now() - interval '10 minutes'),
-  ('00000000-0000-7000-8000-000000005c06', '00000000-0000-7000-8000-0000000005a2', 1, 'Nicht deines', 'Text', 'done', 'done', null, null, true, true, now() - interval '1 day');
+  ('00000000-0000-7000-8000-000000005c06', '00000000-0000-7000-8000-0000000005a2', 1, 'Nicht deines', 'Text', 'done', 'done', null, null, true, true, now() - interval '1 day'),
+  ('00000000-0000-7000-8000-000000005c07', '00000000-0000-7000-8000-0000000005a1', 6, 'Neue Gesichter', 'Mira sah Kael an. „Wo ist die Laterne?“, fragte Mira.', 'checking', 'done', null, null, true, false, now() - interval '1 minute');
+
+-- the figures of a chapter that waits for the person (one new), and of a finished one
+update chapters set figures_listed = true where id in ('00000000-0000-7000-8000-000000005c01', '00000000-0000-7000-8000-000000005c07');
+insert into chapter_figures (chapter_id, figure_id, fresh, mentions) values
+  ('00000000-0000-7000-8000-000000005c01', '00000000-0000-7000-8000-0000000005f1', false, 1),
+  ('00000000-0000-7000-8000-000000005c07', '00000000-0000-7000-8000-0000000005f1', true, 2),
+  ('00000000-0000-7000-8000-000000005c07', '00000000-0000-7000-8000-0000000005f2', false, 1);
 
 insert into plays (id, chapter_id, hash, seconds, starts) values
   ('00000000-0000-7000-8000-0000000005b1', '00000000-0000-7000-8000-000000005c01', repeat('a', 64), 14,

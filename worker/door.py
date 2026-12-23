@@ -41,8 +41,11 @@ class Door:
         self.retry_after = retry_after
         self.timeout = timeout
         self._opener = urllib.request.build_opener(_NoRedirect)
+        self.refused = False  # after the first 401 nothing is asked any more: the app counts wrong keys per address
 
     def _once(self, method, path, body, content_type, timeout):
+        if self.refused:
+            raise Refused("the app refused the key")
         headers = {"Authorization": "Bearer " + self._key}
         if content_type:
             headers["Content-Type"] = content_type
@@ -57,6 +60,7 @@ class Door:
                 except (ValueError, AttributeError, OSError):
                     code = ""
             if e.code in (401, 403):
+                self.refused = True
                 raise Refused(f"the app refused the key ({e.code})") from None
             if e.code == 429 or e.code >= 500:
                 raise Offline(f"the app answered {e.code}") from None
@@ -86,6 +90,10 @@ class Door:
         """A task, or None when there is nothing to do. Not tried again here: the loop asks again anyway."""
         status, body = self._json("POST", "/tasks/take", {"kinds": kinds, "worker": name}, retry=False)
         return None if status == 204 else json.loads(body)
+
+    def state(self, name, version, phase):
+        """What the worker does right now (only with --events)."""
+        self._json("POST", "/state", {"name": name, "version": version, "phase": phase}, retry=False)
 
     def _for_task(self, call):
         try:

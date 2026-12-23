@@ -1,0 +1,106 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace NovelStudio.Speaker;
+
+/// <summary>The app does not take the key (401): nothing is asked any more until somebody connects again.</summary>
+public sealed class RefusedException : Exception;
+
+public sealed record ProgramOffer(string Version, string Sha256, long Size);
+
+/// <summary>What the program says to its app. No redirect is ever followed: it would carry the key or the code somewhere else.</summary>
+public sealed class AppClient : IDisposable
+{
+    private readonly HttpClient _http;
+    private volatile string? _refused;
+
+    public AppClient(string address, HttpMessageHandler? handler = null)
+    {
+        Origin = address;
+        _http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }) { BaseAddress = new Uri(address), Timeout = TimeSpan.FromMinutes(30) };
+    }
+
+    public string Origin { get; }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string? key, JsonNode? body, CancellationToken ct, HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
+    {
+        if (key is not null && key == _refused) throw new RefusedException();       // once is enough: the app counts wrong keys per address
+        using var request = new HttpRequestMessage(method, path);
+        if (key is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        if (body is not null) request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        var response = await _http.SendAsync(request, completion, ct);
+        if (key is not null && response.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            response.Dispose();
+            _refused = key;
+            throw new RefusedException();
+        }
+        return response;
+    }
+
+    /// <summary>The code for a key; null when the app says no or answers something else (a redirect too).</summary>
+    public async Task<string?> ExchangeAsync(string code, string verifier, string returnTo, CancellationToken ct)
+    {
+        var body = new JsonObject { ["code"] = code, ["code_verifier"] = verifier, ["return"] = returnTo };
+        using var response = await SendAsync(HttpMethod.Post, "/api/connect/token", null, body, ct);
+        if (response.StatusCode != HttpStatusCode.OK) return null;
+        try
+        {
+            var key = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))?["key"]?.GetValue<string>();
+            return key is { Length: > 0 and <= 200 } && key.All(c => c is > ' ' and < '\u007f') ? key : null;
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }
+    }
+
+    /// <summary>What the program does now. An app that does not know the path or a value says so and that is all.</summary>
+    public async Task StateAsync(string key, string name, string version, string phase, string? step = null, long? done = null, long? total = null, string? code = null, CancellationToken ct = default)
+    {
+        var body = new JsonObject { ["name"] = name, ["version"] = version, ["phase"] = phase };
+        if (step is not null) body["step"] = step;
+        if (done is not null) body["done"] = done;
+        if (total is not null) body["total"] = total;
+        if (code is not null) body["code"] = code;
+        (await SendAsync(HttpMethod.Post, "/api/worker/v1/state", key, body, ct)).Dispose();
+    }
+
+    /// <summary>The program the app carries, or null when it has none.</summary>
+    public async Task<ProgramOffer?> ProgramAsync(string key, CancellationToken ct)
+    {
+        using var response = await SendAsync(HttpMethod.Get, "/api/worker/v1/program", key, null, ct);
+        if (response.StatusCode != HttpStatusCode.OK) return null;
+        try
+        {
+            var node = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct));
+            return node?["version"]?.GetValue<string>() is { } version && node["sha256"]?.GetValue<string>() is { Length: 64 } sha && node["size"]?.GetValue<long>() is > 0 and < 1_000_000_000 and var size
+                ? new ProgramOffer(version, sha.ToLowerInvariant(), size) : null;
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { return null; }
+    }
+
+    public async Task<bool> ProgramFileAsync(string key, Stream into, long most, CancellationToken ct)
+    {
+        using var response = await SendAsync(HttpMethod.Get, "/api/worker/v1/program/file", key, null, ct, HttpCompletionOption.ResponseHeadersRead);
+        if (response.StatusCode != HttpStatusCode.OK) return false;
+        await using var source = await response.Content.ReadAsStreamAsync(ct);
+        var buffer = new byte[1 << 16];
+        long read = 0;
+        for (int n; (n = await source.ReadAsync(buffer, ct)) > 0;)
+        {
+            if ((read += n) > most) return false;
+            await into.WriteAsync(buffer.AsMemory(0, n), ct);
+        }
+        return read == most;
+    }
+
+    /// <summary>The program takes its own key back.</summary>
+    public async Task UnlinkAsync(string key, CancellationToken ct)
+    {
+        try { (await SendAsync(HttpMethod.Delete, "/api/connect/me", key, null, ct)).Dispose(); }
+        catch (RefusedException) { /* already gone */ }
+    }
+
+    public void Dispose() => _http.Dispose();
+}

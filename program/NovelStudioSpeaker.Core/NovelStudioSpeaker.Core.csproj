@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The logic of the speaking program, without a window, so the test run on Linux can test it (docs/PROGRAM.md). -->
+  <Import Project="../Program.props" />
+  <ItemGroup>
+    <EmbeddedResource Include="../../worker/*.py" LogicalName="worker/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../worker/requirements.lock" LogicalName="worker/requirements.lock" />
+  </ItemGroup>
+</Project>

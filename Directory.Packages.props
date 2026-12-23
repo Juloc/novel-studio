@@ -1,4 +1,12 @@
 <Project>
   <!-- The package versions are the base's (one source). An own package of this app is added below with its own PackageVersion line and the reason (CODE-03: the owner's yes first). -->
   <Import Project="base/build/Packages.props" />
+  <!-- The window of the speaking program (program/): Avalonia, the owner's choice of 2026-12-23 (docs/DECISIONS.md). -->
+  <ItemGroup>
+    <PackageVersion Include="Avalonia" Version="12.2.2" />
+    <PackageVersion Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <!-- comes with Avalonia and would send data about every build to its makers; named only to switch its build step off -->
+    <PackageVersion Include="Avalonia.BuildServices" Version="12.0.0" />
+  </ItemGroup>
 </Project>

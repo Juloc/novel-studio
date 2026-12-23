@@ -12,6 +12,7 @@ import urllib.parse
 import machine
 from door import Door, Offline, Refused, Rejected
 from errors import BadInput, Dropped, OutOfCardMemory, Stopping
+from events import Events, Silent
 from models import DESIGN, FLOOR, Card, Listener, Voices
 
 KINDS = ["clip", "speak", "mix"]
@@ -39,6 +40,8 @@ class Lease:
             except Dropped:
                 self.dropped.set()
                 return
+            except Refused:  # the door asks nothing more; the work ends at its next step
+                return
             except Exception as e:  # a lost connection: the next round tries again
                 log(f"alive did not arrive: {type(e).__name__}")
 
@@ -51,22 +54,31 @@ class Lease:
 
 
 class Runner:
-    def __init__(self, door, card, voices, listener, cache, stop, name="worker", poll=5.0, idle=300.0, alive=None):
+    def __init__(self, door, card, voices, listener, cache, stop, name="worker", poll=5.0, idle=300.0, alive=None, events=None):
         self.door, self.card, self.voices, self.listener = door, card, voices, listener
         self.cache, self.stop, self.name = cache, stop, name
         self.poll, self.idle, self.alive = poll, idle, alive
         self.lease = None
+        self.kind = None
+        self.events = events or Silent()
         self._offline = self._short = False
 
     def check(self):
         if self.stop.is_set():
             raise Stopping()
+        if self.door.refused:
+            raise Refused("the app refused the key")
         if self.lease and self.lease.dropped.is_set():
             raise Dropped()
 
     def wait(self, seconds):
+        self.events.set("waiting", self.kind)
         self.stop.wait(seconds)
         self.check()
+
+    def resumed(self):
+        """The wait for main memory is over."""
+        self.events.set("working", self.kind)
 
     def one(self):
         """Asks once and does the task, if there is one. True when there was one."""
@@ -74,6 +86,7 @@ class Runner:
             if not self._short:
                 log(f"only {self.card.free():.1f} GB main memory free, taking no task for now")
             self._short = True
+            self.events.set("waiting")
             return False
         self._short = False
         try:
@@ -82,11 +95,13 @@ class Runner:
             if not self._offline:
                 log(f"the app cannot be asked: {e}")
             self._offline = True
+            self.events.set("offline")
             return False
         if self._offline:
             log("the app answers again")
             self._offline = False
         if task is None:
+            self.events.set("ready")
             return False
         self.do(task)
         return True
@@ -95,6 +110,8 @@ class Runner:
         from tasks import Work
         started = time.monotonic()
         log(f"task {task['id']} ({task.get('kind')})")
+        self.kind = task.get("kind")
+        self.events.set("working", self.kind)
         try:
             with Lease(self.door, task, self.alive) as self.lease:
                 try:
@@ -122,8 +139,9 @@ class Runner:
             log(f"stopped in task {task['id']}; the app gives it out again when its lease ends")
         except Offline as e:
             log(f"task {task['id']} given up, the app cannot be reached: {e}")
+            self.events.set("offline")
         finally:
-            self.lease = None
+            self.lease = self.kind = None
             self.card.used = time.monotonic()
 
     def fail(self, task, code, message):
@@ -156,6 +174,8 @@ def arguments(argv=None):
     parser.add_argument("--idle-minutes", type=float, default=5.0, help="a model is let go after this idle time")
     parser.add_argument("--min-free-gb", type=float, default=FLOOR,
                         help="main memory in GB that stays free: nothing is loaded that would take more")
+    parser.add_argument("--events", action="store_true",
+                        help="for the speaking program: one JSON line per change, and the state told to the app")
     args = parser.parse_args(argv)
     import re
     if not re.fullmatch(r"[a-z0-9-]{1,60}", args.name):
@@ -195,8 +215,11 @@ def main(argv=None):
 
     runner = None
     card = Card(log, lambda seconds: runner.wait(seconds), args.min_free_gb)
-    runner = Runner(Door(url, key, stop), card, Voices(card), Listener(card), args.cache, stop, args.name,
-                    args.poll, args.idle_minutes * 60)
+    door = Door(url, key, stop)
+    events = Events(door, args.name, os.environ.get("NOVEL_STUDIO_VERSION", ""), out=print) if args.events else Silent()
+    runner = Runner(door, card, Voices(card), Listener(card), args.cache, stop, args.name,
+                    args.poll, args.idle_minutes * 60, events=events)
+    card.resumed = runner.resumed
 
     def guard():
         while not stop.wait(1):
@@ -208,6 +231,7 @@ def main(argv=None):
         runner.run()
     except Refused as e:
         log(f"{e}: make a new key in the app's settings")
+        events.set("refused")
         return 3
     except KeyboardInterrupt:
         return 130

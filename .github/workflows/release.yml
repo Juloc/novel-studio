@@ -52,6 +52,7 @@ jobs:
         run: |
           dotnet build NovelStudio.slnx
           dotnet test --project tests/NovelStudio.Tests/NovelStudio.Tests.csproj --no-build
+          dotnet test --project tests/NovelStudioSpeaker.Tests/NovelStudioSpeaker.Tests.csproj --no-build
 
       - name: Build the image
         run: docker build -t "$APP_IMAGE:$VERSION" --build-arg COMMIT="$GITHUB_SHA" .

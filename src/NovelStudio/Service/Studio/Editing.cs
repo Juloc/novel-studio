@@ -99,7 +99,8 @@ public sealed class RestartAi(Jobs jobs, IChapterAi ai) : Service<Guid, None>
         if (!chapter.Labelled) return Owned.Busy;
         var order = await ai.StartAsync(c.Tx, c.UserId, 2 + 3 * SplitJob.Batches(chapter.Spoken) + SplitJob.Batches(chapter.Chars, SplitJob.CharsPerFiguresCall) - 1, c.Ct);
         if (!order.Ok) return order.Error!;
-        await c.Tx.ExecAsync("update chapters set ai = 'pending', ai_note = null, order_id = $2, figures_done = false, labelled = false, state = 'figures', error = null where id = $1", c.Ct, c.In, order.Value);
+        await c.Tx.ExecAsync("update chapters set ai = 'pending', ai_note = null, order_id = $2, figures_done = false, labelled = false, state = 'figures', error = null, may_wait = true, told = null where id = $1", c.Ct, c.In, order.Value);
+        await c.Tx.ExecAsync("update chapter_figures set fresh = false where chapter_id = $1", c.Ct, c.In);
         await c.Tx.ExecAsync("update pieces set ai_done = false, looked = false, rule_figure = null where chapter_id = $1 and not by_person", c.Ct, c.In);
         await c.Tx.ExecAsync("delete from worker_tasks where story_id = $1 and state = 'failed'", c.Ct, chapter.Story);
         await jobs.QueueAsync(c.Tx, FiguresJob.Name, c.In.ToString("N"), ct: c.Ct);
@@ -139,6 +140,7 @@ public sealed class TranslateChapter(Jobs jobs, IChapterAi ai) : Service<Guid, N
         await c.Tx.ExecAsync("delete from worker_tasks where chapter_id = $1", c.Ct, c.In);
         await c.Tx.ExecAsync("delete from plays where chapter_id = $1", c.Ct, c.In);
         await c.Tx.ExecAsync("delete from pieces where chapter_id = $1", c.Ct, c.In);
+        await c.Tx.ExecAsync("delete from chapter_figures where chapter_id = $1", c.Ct, c.In);
         await c.Tx.ExecAsync("""
             delete from figures f where f.story_id = $1 and f.number > 0 and not exists (select 1 from pieces p where p.figure_id = f.id)
               and not exists (select 1 from chapters o where o.story_id = $1 and o.id <> $2 and o.figures_done and not o.labelled)
@@ -146,7 +148,7 @@ public sealed class TranslateChapter(Jobs jobs, IChapterAi ai) : Service<Guid, N
         // a title that is the heading of the text came from it; another one was typed by the person and stays
         var heading = CreateChapter.HeadingOf(chapter.Sample);
         await c.Tx.ExecAsync("""
-            update chapters set state = 'translating', ai = 'pending', ai_note = null, order_id = null, figures_done = false, labelled = false, error = null, told = null, translated = '{}',
+            update chapters set state = 'translating', ai = 'pending', ai_note = null, order_id = null, figures_done = false, labelled = false, error = null, told = null, translated = '{}', may_wait = true, figures_listed = false,
               title_from_text = $2, story_from_text = $3 where id = $1
             """, c.Ct, c.In, chapter.Title == heading, chapter.StoryTitle == heading);
         await CountLinesAsync(c.Tx, c.In, c.Ct);

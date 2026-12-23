@@ -22,7 +22,8 @@ public static class FigureWords
     internal static readonly Error Taken = Error.Conflict("figure.exists", "A figure with this name is there already.");
 }
 
-public sealed record NewFigure(Guid Story, string Name, string Sex, string Age);
+/// <param name="Chapter">Added from a chapter's page: the figure is listed there as new.</param>
+public sealed record NewFigure(Guid Story, string Name, string Sex, string Age, Guid? Chapter = null);
 
 /// <summary>A figure by hand, without the AI: the narrator of a chapter can then be replaced piece by piece.</summary>
 [NoTool("the studio is worked by its pages")]
@@ -39,9 +40,16 @@ public sealed class AddFigure : Service<NewFigure, Guid>
         if (found.Count == 0) return Error.NotFound();
         var figures = await StudioStore.FiguresAsync(c.Tx, c.In.Story, c.Ct);
         if (figures.Any(f => f.Aliases.Prepend(f.Name).Contains(name, StringComparer.OrdinalIgnoreCase))) return FigureWords.Taken;
+        if (c.In.Chapter is { } at && (await c.Tx.QueryAsync("select 1 from chapters where id = $1 and story_id = $2", static r => 1, c.Ct, at, c.In.Story)).Count == 0) return Error.NotFound();
         var id = Ids.New();
         await c.Tx.ExecAsync("insert into figures (id, story_id, number, name, sex, age, voice) values ($1, $2, $3, $4, $5, $6, $7)", c.Ct,
             id, c.In.Story, figures.Max(f => f.Number) + 1, name, c.In.Sex, c.In.Age, Voices.Describe(c.In.Sex, c.In.Age, "", found[0]));
+        await c.Tx.ExecAsync("delete from removed_names where story_id = $1 and lower(name) = lower($2)", c.Ct, c.In.Story, name);
+        if (c.In.Chapter is { } chapter)
+        {
+            await c.Tx.ExecAsync("insert into chapter_figures (chapter_id, figure_id, fresh) values ($1, $2, true)", c.Ct, chapter, id);
+            await ChapterFigureStore.RecountAsync(c.Tx, id, c.Ct);
+        }
         return id;
     }
 }
@@ -70,6 +78,11 @@ public sealed class UpdateFigure : Service<FigureChange, None>
         if (figures.Any(f => f.Id != figure.Id && f.Aliases.Prepend(f.Name).Contains(name, StringComparer.OrdinalIgnoreCase))) return FigureWords.Taken;
         var aliases = figure.Name == name ? figure.Aliases : [.. figure.Aliases.Append(figure.Name).Where(a => !a.Equals(name, StringComparison.OrdinalIgnoreCase)).Distinct()];
         await c.Tx.ExecAsync("update figures set name = $2, aliases = $3 where id = $1", c.Ct, figure.Id, name, aliases);
+        if (figure.Name != name)
+        {
+            await c.Tx.ExecAsync("delete from removed_names where story_id = $1 and lower(name) = lower($2)", c.Ct, story, name);
+            await ChapterFigureStore.RecountAsync(c.Tx, figure.Id, c.Ct);
+        }
         if (c.In.Sex != figure.Sex || c.In.Age != figure.Age)
         {
             await c.Tx.ExecAsync("update figures set sex = $2, age = $3, voice = $4, seed = null where id = $1", c.Ct, figure.Id, c.In.Sex, c.In.Age, Voices.Describe(c.In.Sex, c.In.Age, "", language));

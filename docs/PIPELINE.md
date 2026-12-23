@@ -2,7 +2,7 @@
 
 How a chapter becomes an audio play by itself, and the contract between the app and its worker. What the app is for: [SCOPE.md](SCOPE.md).
 
-**The rule (2026-12-22):** the person gives a text and presses one button. Everything after that runs by itself to the finished audio play and never waits for a person.
+**The rule (2026-12-22):** the person gives a text and presses one button. Everything after that runs by itself to the finished audio play and waits for a person in one place only: at the new figures of a chapter ("2a. Check the figures"), with a switch that turns the wait off.
 The editor is for improving afterwards. Everything the AI sets can also be set by hand, so the app works without AI too.
 Fixed code does what fixed code can do and checks what the AI says; the AI only answers questions with a closed set of answers.
 
@@ -15,6 +15,7 @@ Each step keeps its result. A step that runs again finds what is done and only m
 | 0 | `translate` | AI, only for a text in another language than the story's | the chapter in the story's language, the original kept |
 | 1 | `split` | code | numbered pieces: narration, speech, thought |
 | 2 | `figures` | AI, once per chapter | new figures of the story with other names, sex, age, role, a description of the voice |
+| 2a | `checking` | the person, only with new figures and the switch on | the figures confirmed or corrected |
 | 3 | `label` | code, then AI, then code | speaker and mood of every piece, sure or not |
 | 4 | `voices` | worker, code picks | one clip per figure and mood that is really used |
 | 5 | `speak` | worker, code checks | one sound per piece |
@@ -43,7 +44,21 @@ Each step keeps its result. A step that runs again finds what is done and only m
 
 ### 2. Figures
 One call with the whole chapter and the figures the story already has. The answer names only new ones and new other names of known ones. Code drops a figure none of whose names occurs in the text.
-The narrator is always there and is no question for the AI.
+The narrator is always there and is no question for the AI. The role is written in the story's language (the person reads it); the words for the voice are English (the voice model reads them).
+A name a person has removed from the story (`removed_names`) is not taken again.
+
+### 2a. Check the figures
+At the end of the figures step code lists the chapter's figures (`chapter_figures`): those the AI found new, and the known ones the text names; and it counts, once, how often each is named (whole words, the name and the other names).
+The page of the chapter shows them from then on, also while it runs and when it is done: name, "new", sex, age, role, the count, and "change" (name, sex, age, "is the same figure as", "is no figure"), and "a figure is missing".
+
+**The wait:** with new figures and the person's switch "wait at new figures" on (a setting of the person, `figures_wait`, on by default) the chapter stands at `checking` ("waiting for you") until "fine, go on" (`ConfirmFigures`); the bell says so once.
+Without new figures, without the AI or with the switch off it goes on by itself. Switching it off on a waiting chapter lets that chapter go on. A chapter from before this step never waits (`may_wait`).
+The AI order of the figures is finished before the wait, so that no order stays open while a person thinks; the labels get an order of their own.
+
+- **Merge** (`MergeFigure`): the other figure keeps its voice and takes the names as other names, the sentences and the named speakers; the merged one goes.
+- **Remove** (`RemoveFigure`): its sentences go to the narrator, marked unsure, and its names are remembered.
+
+Both work also after the speakers and the sounds: then the planner makes again only what changed. They are refused while a chapter of the story is in its figures or speakers step.
 
 ### 3. Label
 1. **Rules first.** Narration belongs to the narrator. In the paragraph of a speech, `sagte Mira`, `Mira rief`, `fragte sie` (German and English verbs of speaking): a name of a known figure right beside the verb is a *sure* speaker: in the first sentence of the narration after the speech, else in the last sentence before it when that ends with `:` or `,`. Only where the name surely speaks: `sagte Mira` with nothing or one plain adverb before the verb (`Er fragte Kael` names who is spoken to), `Mira rief` with nothing, an adverb or an article before the name and no other subject after the verb (`Mira fragte er`). A pronoun is none, and a name two figures share says nothing.
@@ -53,7 +68,7 @@ The narrator is always there and is no question for the AI.
 
 Moods: `calm`, `glad`, `sad`, `angry`, `afraid`, `whisper`. Narration is `calm`.
 
-The calls run in one AI order of base (`AiOrders`), at most `2 + 3 × ceil(speech / 60)` (speech: the speech and thought pieces); a chapter over 150,000 characters asks for its figures in parts, one more call each. A person has one order at a time, so the next chapter waits for it. Without AI (off, not allowed, used up for good) the chapter keeps what the rules know, the rest is spoken by the narrator and marked `unsure`, and the page says why. A person can start the AI later.
+The calls run in an AI order of base (`AiOrders`; after a wait at new figures a new one, at most `2 + 3 × ceil(speech / 60)`), at most `2 + 3 × ceil(speech / 60)` (speech: the speech and thought pieces); a chapter over 150,000 characters asks for its figures in parts, one more call each. A person has one order at a time, so the next chapter waits for it. Without AI (off, not allowed, used up for good) the chapter keeps what the rules know, the rest is spoken by the narrator and marked `unsure`, and the page says why. A person can start the AI later.
 
 ### 4. Voices
 - A voice is a description in English, made from what the AI said about the figure in a fixed sentence of strong words (the old woman, the girl of seventeen and the narrator in the wording picked by ear) that names the language of the story, and a seed. "Not ..." is not used (it did not help in the tests), and neither are words of the AI about pitch and age, which the sentence already says.

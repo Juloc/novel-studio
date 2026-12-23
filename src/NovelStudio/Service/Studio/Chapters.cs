@@ -1,6 +1,7 @@
 using Base.Core;
 using Base.Service;
 using Base.Web;
+using Base.Web.Settings;
 
 namespace NovelStudio.Studio;
 
@@ -127,11 +128,23 @@ public sealed record ChapterView(Guid Id, Guid Story, string StoryTitle, int Num
     int ToTranslate, int Translated, string Language, bool Foreign)
 {
     public ChapterWay Way => new(State, Ai, Pieces, Sounds, Spoken, Asked, Voices, Voiced, ToTranslate, Translated);
+
+    /// <summary>The figures step listed the chapter's figures (not for a chapter from before that).</summary>
+    public bool Listed { get; init; }
+
+    public IReadOnlyList<ChapterFigure> Figures { get; init; } = [];
+
+    /// <summary>The person's setting: a chapter with new figures waits.</summary>
+    public bool Waits { get; init; } = true;
 }
+
+/// <param name="Fresh">New in this chapter.</param>
+/// <param name="Mentions">How often the text names it.</param>
+public sealed record ChapterFigure(Guid Id, string Name, string Sex, string Age, string Role, bool Fresh, int Mentions);
 
 /// <summary>One chapter with its progress and what it waits for.</summary>
 [NoTool("the studio is worked by its pages")]
-public sealed class ReadChapter(TimeProvider clock) : Service<Guid, ChapterView>
+public sealed class ReadChapter(TimeProvider clock, SettingRules rules) : Service<Guid, ChapterView>
 {
     /// <summary>A worker that asked within this time counts as there (it asks every few seconds, the time is stored at most once a minute).</summary>
     public static readonly TimeSpan Lately = TimeSpan.FromMinutes(3);
@@ -141,7 +154,9 @@ public sealed class ReadChapter(TimeProvider clock) : Service<Guid, ChapterView>
     protected override async ValueTask<Result<ChapterView>> Run(Call<Guid> c)
     {
         var now = clock.GetUtcNow();
-        var rows = await c.Sql.QueryAsync("""
+        // one trip for the three reads; each names the owner
+        var batch = c.Sql.Batch();
+        var found = batch.Add("""
             select c.id, s.id, s.title, c.number, c.title, c.state, c.ai, c.ai_note, c.error,
               count(p.id)::int, count(n.hash)::int, (count(p.id) filter (where not p.sure))::int, (count(p.id) filter (where n.words < 1))::int, max(y.seconds),
               (count(p.id) filter (where p.kind <> 'narration'))::int, (count(p.id) filter (where p.kind <> 'narration' and p.ai_done))::int,
@@ -152,15 +167,23 @@ public sealed class ReadChapter(TimeProvider clock) : Service<Guid, ChapterView>
               (count(p.id) filter (where g.number > 0))::int,
               exists (select 1 from instance_settings i where i.key = 'ai.order_calls' and i.value::text <> '0'),
               c.source_lines, (select count(*)::int from jsonb_object_keys(c.translated)), s.language,
-              case when c.source is null and (c.labelled or c.state = 'failed') then left(c.body, $5) else '' end
+              case when c.source is null and (c.labelled or c.state = 'failed') then left(c.body, $5) else '' end, c.figures_listed
             from chapters c join stories s on s.id = c.story_id
             left join pieces p on p.chapter_id = c.id left join figures g on g.id = p.figure_id left join sounds n on n.story_id = s.id and n.hash = p.sound left join plays y on y.id = c.play_id
             where c.id = $2 and s.user_id = $1 group by c.id, s.id
             """, static r => new ChapterView(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetString(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7), r.IsDBNull(8) ? null : r.GetString(8),
                 r.GetInt32(9), r.GetInt32(10), r.GetInt32(11), r.GetInt32(12), r.IsDBNull(13) ? null : r.GetDouble(13),
                 r.GetInt32(14), r.GetInt32(15), r.GetInt32(16), r.GetInt32(17), r.IsDBNull(18) ? null : r.GetFieldValue<DateTimeOffset>(18), r.GetBoolean(19), r.GetBoolean(20), r.GetInt32(21), r.GetBoolean(22),
-                r.GetInt32(23), r.GetInt32(24), r.GetString(25), SourceLanguage.Differs(r.GetString(26), r.GetString(25))), c.Ct, c.UserId, c.In, now, now - Lately, SourceLanguage.Sample);
-        return rows.Count == 1 ? rows[0] : Error.NotFound();
+                r.GetInt32(23), r.GetInt32(24), r.GetString(25), SourceLanguage.Differs(r.GetString(26), r.GetString(25))) { Listed = r.GetBoolean(27) }, c.UserId, c.In, now, now - Lately, SourceLanguage.Sample);
+        var figures = batch.Add("""
+            select f.id, f.name, f.sex, f.age, f.role, x.fresh, x.mentions from chapter_figures x join figures f on f.id = x.figure_id join chapters c on c.id = x.chapter_id join stories s on s.id = c.story_id
+            where c.id = $1 and s.user_id = $2 order by f.number
+            """, static r => new ChapterFigure(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(5), r.GetInt32(6)), c.In, c.UserId);
+        var own = batch.AddPerson(c.UserId);
+        await batch.RunAsync(c.Ct);
+        if (found.Items.Count != 1) return Error.NotFound();
+        var waits = SettingsRead.Declared(own, rules, SettingScope.Person).GetValueOrDefault(Words.WaitSetting) != "false";
+        return found.Items[0] with { Figures = figures.Items, Waits = waits };
     }
 }
 

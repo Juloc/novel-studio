@@ -13,7 +13,10 @@ public static class Words
     public const string Clip = "clip", Speak = "speak", Mix = "mix";
     public static readonly string[] TaskKinds = [Clip, Speak, Mix];
 
-    public const string Translating = "translating", Splitting = "splitting", Figures = "figures", Labelling = "labelling", Voices = "voices", Speaking = "speaking", Mixing = "mixing", Done = "done", Failed = "failed";
+    public const string Translating = "translating", Splitting = "splitting", Figures = "figures", Checking = "checking", Labelling = "labelling", Voices = "voices", Speaking = "speaking", Mixing = "mixing", Done = "done", Failed = "failed";
+
+    /// <summary>The person's setting "wait at new figures"; nothing stored means yes.</summary>
+    public const string WaitSetting = "figures_wait";
 
     public const string AiPending = "pending", AiDone = "done", AiOff = "off", AiStopped = "stopped";
 

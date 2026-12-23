@@ -37,7 +37,8 @@ public abstract class ChapterJob(NpgsqlDataSource db, IChapterAi ai, ChapterNews
         catch (Exception e) when (e is not (JobLaterException or OperationCanceledException) && job.Tries >= MaxTries)
         {
             // the last try: the chapter says so, and the order of the person is free again
-            if (chapter.Order is { } order) await ai.FinishAsync(order, ct);
+            // read again: the job may have started an order of its own
+            if (await db.ScalarAsync<Guid?>("select order_id from chapters where id = $1", ct, chapter.Id) is { } order) await ai.FinishAsync(order, ct);
             await db.ExecAsync("update chapters set state = 'failed', error = 'job' where id = $1", ct, chapter.Id);
             await news.TellAsync(chapter.Story, ct);
             log.LogWarning("A chapter job ({Kind}) gave up ({Type}).", Kind, e.GetType().Name);

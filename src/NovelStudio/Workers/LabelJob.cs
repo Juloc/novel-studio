@@ -10,7 +10,7 @@ namespace NovelStudio.Studio;
 /// Step 3: speaker and mood of every piece (PIPELINE "3. Label"): the rules, then the AI in calls of 60, what it was not sure of or where it differs from a rule a second time, then the planner.
 /// Each call is written at once, so a job that is put off asks nothing twice.
 /// </summary>
-public sealed class LabelJob(NpgsqlDataSource db, IChapterAi ai, ChapterNews news, ILogger<LabelJob> log) : ChapterJob(db, ai, news, log)
+public sealed class LabelJob(NpgsqlDataSource db, IChapterAi ai, ChapterNews news, TimeProvider clock, ILogger<LabelJob> log) : ChapterJob(db, ai, news, log)
 {
     public const string Name = "novel.label";
 
@@ -28,6 +28,7 @@ public sealed class LabelJob(NpgsqlDataSource db, IChapterAi ai, ChapterNews new
     protected override async Task RunAsync(Chapter chapter, CancellationToken ct)
     {
         if (chapter.Labelled) return;
+        if (await Db.ScalarAsync<string>("select state from chapters where id = $1", ct, chapter.Id) == Words.Checking) return;          // the person has not said "go on" yet
         List<Figure> figures = [];
         List<Piece> pieces = [];
         await InTxAsync(async tx =>
@@ -38,7 +39,9 @@ public sealed class LabelJob(NpgsqlDataSource db, IChapterAi ai, ChapterNews new
         }, ct);
 
         var aiState = (await Db.ScalarAsync<string>("select ai from chapters where id = $1", ct, chapter.Id))!;
-        if (aiState == Words.AiPending && chapter.Order is { } order && await AskAllAsync(chapter.Id, order, figures, pieces, ct))
+        var order = chapter.Order;
+        if (aiState == Words.AiPending && order is null) (order, aiState) = await StartOrderAsync(chapter, pieces.Count(p => p.Kind != Words.Narration), ct);
+        if (aiState == Words.AiPending && order is { } running && await AskAllAsync(chapter.Id, running, figures, pieces, ct))
             aiState = Words.AiDone;
 
         await InTxAsync(async tx =>
@@ -46,7 +49,26 @@ public sealed class LabelJob(NpgsqlDataSource db, IChapterAi ai, ChapterNews new
             await tx.ExecAsync("update chapters set labelled = true, state = 'voices', ai = case when ai = 'pending' then $2 else ai end where id = $1", ct, chapter.Id, aiState == Words.AiDone ? Words.AiDone : Words.AiOff);
             await Planner.AdvanceAsync(tx, chapter.Story, ct, chapter.Id);
         }, ct);
-        if (chapter.Order is { } finished) await Ai.FinishAsync(finished, ct);
+        if (order is { } finished) await Ai.FinishAsync(finished, ct);
+    }
+
+    // the order of the figures was finished before the chapter waited for the person
+    private async Task<(Guid? Order, string Ai)> StartOrderAsync(Chapter chapter, int spoken, CancellationToken ct)
+    {
+        Guid? order = null;
+        var state = Words.AiPending;
+        await InTxAsync(async tx =>
+        {
+            var started = await Ai.StartAsync(tx, chapter.Person, 2 + 3 * SplitJob.Batches(spoken), ct);
+            if (started.Ok) await tx.ExecAsync("update chapters set order_id = $2 where id = $1", ct, chapter.Id, order = started.Value);
+            else if (started.Error!.Code == AiCodes.OrderRunning) throw new JobLaterException(clock.GetUtcNow() + TimeSpan.FromMinutes(1));
+            else
+            {
+                state = Words.AiOff;
+                await tx.ExecAsync("update chapters set ai = 'off', ai_note = $2 where id = $1", ct, chapter.Id, started.Error.Code);
+            }
+        }, ct);
+        return (order, state);
     }
 
     // narration is the narrator's; a speech gets what its paragraph names, else the narrator and unsure, until the AI says more

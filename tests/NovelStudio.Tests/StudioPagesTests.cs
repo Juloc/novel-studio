@@ -232,6 +232,7 @@ public sealed partial class StudioPagesTests
             var page = WebUtility.HtmlDecode(await HtmlAsync(kit, "/settings/worker", who));
             Assert.Contains("Wähle dort den Ordner", page);
             Assert.Contains("PC trennen", page);
+            Assert.DoesNotContain("Novel Studio (PC)", page);        // the PC, not what the program calls itself
 
             var parts = new { libraries = new { done = 3_100_000_000, total = 3_100_000_000 }, install = new { done = 12, total = 47 }, models = new { done = 1_200_000_000, total = 10_700_000_000 } };
             page = await Says(new { name = "PC", version = "1", phase = "setup", parts, percent = 42, speed = 64_000_000, left = 450 });

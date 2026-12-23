@@ -81,7 +81,7 @@ internal static class SpeakerList
 
     private static El Body(SpeakingProgram p, bool canWrite)
     {
-        var parts = new List<IComponent> { new El(Tag.P, new El(Tag.Strong, new Text(p.Name))) };
+        var parts = new List<IComponent> { new El(Tag.P, new El(Tag.Strong, new Text(SpeakerConnectPage.PcName(p.Name)))) };
         var away = p.Seen is not null && !p.Lately;
         // nothing said yet: the program waits for the person in its own window
         if (p.Phase is null && !away) parts.Add(new Muted("worker.choose"));
@@ -152,7 +152,8 @@ internal static class SpeakerList
         // another person's chapter is not named: stories belong to their person
         IComponent name = chapter.Id is { } id ? new El(Tag.A, new Text(chapter.Title!)).Set(Attr.Href, "/chapters/" + id) : new T("worker.a_chapter");
         parts.Add(new El(Tag.P, new El(Tag.Strong, name)));
-        if (chapter.Story is { } story) parts.Add(new Muted(new Text(story)));
+        // a first chapter often carries the name of its story: said once is enough
+        if (chapter.Story is { } story && story != chapter.Title) parts.Add(new Muted(new Text(story)));
         parts.Add(new Meter(chapter.Done, chapter.Total) { LabelKey = "worker.progress_chapter", TextKey = "worker.sentence" });
     }
 

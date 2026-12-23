@@ -36,7 +36,7 @@ public sealed partial class SpeakerConnectPage(GrantConnect grant, DenyConnect d
     }
 
     // "Novel Studio (PC)" is what the program calls itself: the PC is what stands in the brackets
-    private static string PcName(string given)
+    internal static string PcName(string given)
     {
         var open = given.IndexOf('(');
         return open >= 0 && given.EndsWith(')') && given[(open + 1)..^1].Trim() is { Length: > 0 } inside ? inside : given;

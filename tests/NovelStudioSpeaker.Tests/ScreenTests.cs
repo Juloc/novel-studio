@@ -75,5 +75,14 @@ public class ScreenTests
         var rules = System.IO.FileSystemAclExtensions.GetAccessControl(new DirectoryInfo(folder));
         Assert.True(rules.AreAccessRulesProtected);
         Assert.Equal(3, rules.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)).Count);
+        Assert.True(Drives.Same(rules, rules));
+
+        // somebody else may write there: seen and put right
+        var everyone = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.WorldSid, null);
+        rules.AddAccessRule(new(everyone, System.Security.AccessControl.FileSystemRights.Modify, System.Security.AccessControl.AccessControlType.Allow));
+        System.IO.FileSystemAclExtensions.SetAccessControl(new DirectoryInfo(folder), rules);
+        Drives.Protect(folder);
+        rules = System.IO.FileSystemAclExtensions.GetAccessControl(new DirectoryInfo(folder));
+        Assert.Equal(3, rules.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)).Count);
     }
 }

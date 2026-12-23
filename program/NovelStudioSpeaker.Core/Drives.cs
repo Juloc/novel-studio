@@ -44,6 +44,16 @@ public static class Drives
         }
         var owner = directory.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
         if (!user.Equals(owner) && !administrators.Equals(owner) && !system.Equals(owner)) throw new UnauthorizedAccessException("the folder belongs to somebody else");
-        directory.SetAccessControl(rules);
+        // setting them again would touch every file below (some ten thousand, 11 seconds) at each start
+        if (!Same(directory.GetAccessControl(AccessControlSections.Access), rules)) directory.SetAccessControl(rules);
+    }
+
+    // protected against the folder above, and the same rules in any order
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static bool Same(DirectorySecurity a, DirectorySecurity b)
+    {
+        static HashSet<string> Of(DirectorySecurity s) => s.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+            .Select(r => $"{r.IdentityReference.Value} {r.FileSystemRights} {r.InheritanceFlags} {r.PropagationFlags} {r.AccessControlType} {r.IsInherited}").ToHashSet();
+        return a.AreAccessRulesProtected && b.AreAccessRulesProtected && Of(a).SetEquals(Of(b));
     }
 }

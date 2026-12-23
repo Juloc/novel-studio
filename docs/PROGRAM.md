@@ -8,7 +8,8 @@ key by hand. This page is the contract between the app (`src/`) and the program 
 
 1. In the app, *Settings → Speaking program* (also a step of the setup): **Download**.
 2. Open the file. A small window says what will happen; **Connect** opens the browser, where the person is signed in.
-3. **Allow** in the browser. The program fetches the rest by itself (about 15 GB) and starts to work.
+3. **Allow** in the browser, which then goes on to *Settings → Speaking program* by itself and shows the same progress as the window.
+4. Choose a folder in the window. The program fetches the rest by itself (about 15 GB) and starts to work.
 
 No key, no command, no address to type.
 
@@ -29,7 +30,9 @@ Base's connect protocol (CONTRACT-03), nothing of our own. The app is the grante
   (`GrantConnect`), its confirmation and the exchange are base's. It takes only `return=http://127.0.0.1:47800…48799/back` and only the
   right `speak`; anything else is refused.
 - `/back` checks `state` and `iss`, the program exchanges the code at `POST /api/connect/token`
-  (`code`, `code_verifier`, `return`), never follows a redirect, and answers the browser with a short page. The listener lives
+  (`code`, `code_verifier`, `return`), never follows a redirect, and sends the browser on with 303 to `<app>/settings/worker`, after *Allow* and after *Deny* alike: no dead
+  end is left open. Only when the exchange fails, or for a request that is not ours, it answers with a page of its own, in the look of
+  the window. The listener lives
   only while the program waits, 10 minutes at most.
 - The key is kept encrypted for the Windows user (DPAPI), is given to the worker in its environment, and is never written to
   a log or a command line. *Disconnect* calls `DELETE /api/connect/me` and forgets it. 401 at the door: the window asks to
@@ -39,7 +42,8 @@ Base's connect protocol (CONTRACT-03), nothing of our own. The app is the grante
 
 | | |
 |---|---|
-| `POST /state` | `{name, version, phase, step?, done?, total?, code?}` → 204. `phase`: `setup`, `ready`, `working`, `waiting`, `problem`. `step` (with `setup`): `python`, `libraries`, `models`; `done` and `total` in bytes. `code` (with `problem`): `no_card`, `disk_full`, `download_failed`, `install_failed`, `worker_stopped`. At a change, during the setup at most every 5 seconds, else once a minute. |
+| `POST /state` | `{name, version, phase, step?, done?, total?, code?}` → 204. `phase`: `setup`, `ready`, `working`, `waiting`, `problem`. `step` (with `setup`): `python`, `libraries`, `models`; `done` and `total` in bytes. `code` (with `problem`): `no_card`, `disk_full`, `download_failed`, `install_failed`, `worker_stopped`. At a change, during the setup at most every 5 seconds, else once a minute. With `setup` also `parts`: `{libraries, install, models}`, each `{done, total}` (bytes; for `install` the number of libraries), `percent` (0 to 100, the whole setup), `speed` (bytes per second, absent when nothing is loaded) and `left` (seconds, absent while it is not known). `step`, `done` and `total` stay for an app or a program of an older version. |
+| `GET /now` | what is spoken for the window: `{current: {novel, chapter, done, total} or null, next: [{novel, chapter, total}]}` (`done` and `total` count sentences, `next` at most 3). The program asks every 10 seconds, only while its window is open and it works, and never writes a title to a log. |
 | `GET /program` | `{version, sha256, size}` of the program this app carries; 404 `no_program` when the build has none |
 | `GET /program/file` | the program itself |
 
@@ -53,16 +57,26 @@ with the address. The app reads it from `program/NovelStudioSpeaker.exe` beside 
 - It installs itself for the user, without administrator rights: `%LOCALAPPDATA%\Programs\NovelStudioSpeaker`, a start menu entry,
   an entry under *Installed apps* that removes everything it made. Small data in
   `%LOCALAPPDATA%\NovelStudioSpeaker`: `logs` (small, rotating), `settings.json`, `key.bin`. The large part (`python`, `models`,
-  `cache`, about 15 GB) goes to a drive the person chooses after connecting; the fixed drive with the most free space is suggested.
-  On the system drive it lies beside the small data, on another in `<drive>:\NovelStudioSpeaker`, which only this Windows user
-  (and the system and administrators) may change.
+  `cache`, about 15 GB) goes to a folder the person chooses after connecting, with Windows' own folder dialog; suggested is
+  `<drive>:\Novel Studio Stimmen` on the fixed drive with the most free space. A chosen folder that is empty or already ours is used
+  itself; in any other one the program makes `Novel Studio Stimmen` inside, so it never changes the rights of, or deletes, a folder with
+  other people's files. Only this Windows user (and the system and administrators) may change the folder. Refused with a reason: too
+  little room, not a fixed local drive, a folder of Windows or of installed programs, a path too long for the libraries.
+- *Move* puts the large part into another folder: the worker ends, everything is moved (between drives: copied, checked, then the old
+  one deleted) and the worker starts again. Broken off, the old folder is still whole and stays in use.
 - Setup, each step can be stopped and goes on where it was: check (NVIDIA card with 8 GB or more, 25 GB free) → Python 3.12
   (the embeddable package of python.org, SHA-256 fixed in the program) → libraries (`worker/requirements.lock`, every file with
-  its hash, `--require-hashes`) → models (`worker/fetch.py`, revisions fixed).
+  its hash, `--require-hashes`) → models (`worker/fetch.py`, revisions fixed). The models are loaded while the libraries are being
+  installed. Large files come over up to 4 connections at once (one alone was measured between 3 and 53 MB/s, four at about 70), each
+  part is kept across a break, and the SHA-256 of the whole file is checked at the end.
+- The window has the look of base (raised buttons, plates, set-in fields, the accent of the app) in five states of the approved draft:
+  connect, folder, setup, speaking, and problems in the same frame. The setup shows its three steps from the start (load the program
+  parts, install them, load the voices) with their amounts, the whole in percent, the speed and the time left. Speaking shows the
+  chapter, the sentence, the time left and what comes next, and the switches *pause for games* and *start with Windows*, and the folder.
 - Then it runs `python main.py --events` as a child in a job object, so the child never outlives it. The worker writes one JSON
   line per change: `{"state":"ready|working|waiting|offline|refused","kind":"clip|speak|mix"}`. A worker that ends by itself is
   started again after 5, 30, 120 seconds; after three times in ten minutes it is a `problem`.
-- Games go first: while a game or anything else fills the whole screen, it pauses, lets go of the graphics card within 30 seconds, and
+- Games go first (a switch, on at the start): while a game or anything else fills the whole screen, it pauses, lets go of the graphics card within 30 seconds, and
   goes on by itself one minute after. The app sees `waiting`.
 - It lives beside the clock: open, pause, start with Windows (on after the setup, can be switched off), end. Closing the window
   keeps it running. One instance only.

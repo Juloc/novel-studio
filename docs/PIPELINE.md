@@ -71,7 +71,7 @@ A piece set by a person is never changed by the AI again. The old audio play sta
 ## The worker
 
 A Python program in `worker/` on the PC with the graphics card. It only asks: the app never calls it, so it needs no open port. When the PC is off, the tasks wait.
-A machine key opens the door `/api/worker/v1` (an `ApiDoor`): made by an administrator in the settings (the button of the page confirms it), shown once, kept as a hash, taken back at any time; making a new one ends the old one. The worker sends it as `Authorization: Bearer <key>`. The worker reads address and key from its environment (`NOVEL_STUDIO_URL`, `NOVEL_STUDIO_KEY`).
+The door `/api/worker/v1` (an `ApiDoor`) opens to the key of a connected app that holds the right `speak` (base's connect protocol, [PROGRAM.md](PROGRAM.md)): a person allows it on the consent page, and takes it back under the connected apps. The program sends it as `Authorization: Bearer <key>` and gives the worker address and key in its environment (`NOVEL_STUDIO_URL`, `NOVEL_STUDIO_KEY`).
 
 Everything is JSON in UTF-8 unless it says otherwise. Errors are base's `{"error": code, "message": ...}`.
 

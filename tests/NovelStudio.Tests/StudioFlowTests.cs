@@ -1,3 +1,4 @@
+using Base.Accounts;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -103,7 +104,9 @@ public sealed class StudioFlowTests
         await kit.RunJobsAsync();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await kit.TakeAsync("")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await kit.TakeAsync(WorkerKeys.NewKey())).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await kit.TakeAsync(ConnectRules.NewKey())).StatusCode);
+        // a connected app without the right to speak
+        Assert.Equal(HttpStatusCode.Unauthorized, (await kit.TakeAsync((await kit.ConnectAsync(47801, "tools")).Key)).StatusCode);
         var task = await (await kit.TakeAsync()).Content.ReadFromJsonAsync<JsonElement>();
         var id = task.GetProperty("id").GetGuid();
         Assert.Equal("clip", task.GetProperty("kind").GetString());
@@ -129,10 +132,8 @@ public sealed class StudioFlowTests
         Assert.NotEqual(id, next.GetProperty("id").GetGuid());
         Assert.Equal((HttpStatusCode)410, (await kit.DoorAsync(HttpMethod.Post, $"/tasks/{id}/failed", JsonContent.Create(new { code = "x", message = "y" }))).StatusCode);
 
-        // only an administrator, and only by the button of a page, makes a key; taken back, it opens nothing
-        Assert.Equal("forbidden", (await kit.AsAsync(kit.Owner.Token, kit.Service<MakeWorkerKey>(), default(None))).Error!.Code);
-        Assert.Equal(StepUpRule.NeededCode, (await kit.AsAsync(kit.Admin.Token, kit.Service<MakeWorkerKey>(), default(None))).Error!.Code);
-        await kit.SqlAsync("update worker_keys set revoked_at = now()");
+        // taken back, it opens nothing
+        await kit.SqlAsync("update connected_apps set revoked_at = now()");
         Assert.Equal(HttpStatusCode.Unauthorized, (await kit.TakeAsync()).StatusCode);
     }
 

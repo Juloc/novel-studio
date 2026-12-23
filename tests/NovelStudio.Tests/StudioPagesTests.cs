@@ -180,17 +180,12 @@ public sealed partial class StudioPagesTests
     }
 
     [Fact]
-    public async Task The_key_of_the_speaking_program_is_shown_once()
+    public async Task The_page_of_the_speaking_program_is_the_administrators()
     {
         await using var kit = await StudioKit.StartAsync();
         var who = kit.Admin.Token;
-        var made = await PostAsync(kit, "/settings/worker", "/settings/worker", who, ("do", "make"), (StepUpRule.ButtonField, MakeWorkerKey.Purpose));
-        Assert.Equal(HttpStatusCode.OK, made.StatusCode);
-        var key = Regex.Match(await made.Content.ReadAsStringAsync(), "nsw_[A-Za-z0-9_-]+").Value;
-        Assert.NotEmpty(key);
-        Assert.DoesNotContain("nsw_", await HtmlAsync(kit, "/settings/worker", who));
-        Assert.Equal(HttpStatusCode.NoContent, (await kit.TakeAsync(key)).StatusCode);
-        Assert.True((await kit.AsAsync(who, kit.Service<ReadWorkerKey>(), default)).Value.Lately);
+        Assert.Equal(HttpStatusCode.NoContent, (await kit.TakeAsync()).StatusCode);
+        Assert.True(Assert.Single((await kit.AsAsync(who, kit.Service<ReadSpeakers>(), default)).Value).Lately);
         Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync(kit, "/settings/worker", kit.Owner.Token)).StatusCode);
 
         // large AI jobs are allowed on the same page

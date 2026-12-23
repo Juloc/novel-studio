@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Base.Accounts;
 using Base.Core;
 using Base.Service;
 using Base.Web;
@@ -7,7 +8,7 @@ using Npgsql;
 namespace NovelStudio.Studio;
 
 /// <summary>
-/// The door of the worker, <c>/api/worker/v1</c> (SEC-07): the worker proves itself with its key as a bearer token; no session, no cookie. The routes only read the request and write the answer,
+/// The door of the program on the PC, <c>/api/worker/v1</c> (SEC-07): it proves itself with the key of a connected app that holds the right <c>speak</c> (docs/PROGRAM.md); no session, no cookie. The routes only read the request and write the answer,
 /// what they do is in the services.
 /// </summary>
 public static class WorkerDoor
@@ -22,11 +23,8 @@ public static class WorkerDoor
 
     private static async ValueTask<bool> CheckAsync(HttpContext ctx)
     {
-        var header = ctx.Request.Headers.Authorization.ToString();
-        if (!header.StartsWith("Bearer ", StringComparison.Ordinal)) return false;
-        var (db, key) = (ctx.RequestServices.GetRequiredService<NpgsqlDataSource>(), header["Bearer ".Length..].Trim());
-        if (!await WorkerKeys.MatchesAsync(db, key, ctx.RequestAborted)) return false;
-        await WorkerKeys.SeenAsync(db, key, ctx.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), ctx.RequestAborted);
+        if (!await ctx.RequestServices.GetRequiredService<ConnectedApps>().PassAsync(ctx, Speakers.Scope)) return false;
+        await Speakers.SeenAsync(ctx.RequestServices.GetRequiredService<NpgsqlDataSource>(), ConnectedApps.Current(ctx)!.Id, ctx.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), ctx.RequestAborted);
         return true;
     }
 

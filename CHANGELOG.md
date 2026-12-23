@@ -2,6 +2,10 @@
 
 Versions follow SemVer. The version stands in `Directory.Build.props`.
 
+## Unreleased
+
+- The program on the PC connects with one click through base's connect protocol (right `speak`). The key a person copied is gone, with its table; an old key no longer works.
+
 ## 0.1.0-dev.2 (2026-12-23)
 
 - Can be installed from the store: `store/install.json`, and GitHub builds the image from a version tag.

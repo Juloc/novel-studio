@@ -102,7 +102,7 @@ public sealed class ReadChapters : Service<ChaptersQuery, IReadOnlyList<ChapterH
 /// <param name="Voices">Figures the chapter uses, and <paramref name="Voiced"/> of them have their voice.</param>
 /// <param name="AiWait">The AI is used up or busy: the next try is then.</param>
 /// <param name="PcWorking">The worker holds a task of this story now.</param>
-/// <param name="PcSeen">The worker asked for work lately.</param>
+/// <param name="PcSeen">A program on a PC that can speak asked lately (not one that is setting itself up or has a problem).</param>
 /// <param name="Figured">Pieces that a figure says, not the narrator.</param>
 /// <param name="LargeOrders">Large AI jobs are allowed now.</param>
 public sealed record ChapterView(Guid Id, Guid Story, string StoryTitle, int Number, string Title, string State, string Ai, string? AiNote, string? Error, int Pieces, int Sounds, int Unsure, int WrongSound, double? PlaySeconds,
@@ -127,7 +127,7 @@ public sealed class ReadChapter(TimeProvider clock) : Service<Guid, ChapterView>
               (count(distinct p.figure_id))::int, (count(distinct p.figure_id) filter (where g.seed is not null))::int,
               (select max(j.run_after) from jobs j where j.kind in ('novel.split', 'novel.figures', 'novel.label') and j.key = replace(c.id::text, '-', '') and j.state = 'waiting' and j.run_after > $3),
               exists (select 1 from worker_tasks t where t.story_id = s.id and t.state = 'leased' and t.lease_until > $3),
-              exists (select 1 from worker_keys k where k.revoked_at is null and k.seen_at > $4),
+              exists (select 1 from speaking_programs k join connected_apps a on a.id = k.app_id where a.revoked_at is null and 'speak' = any(a.scopes) and k.seen_at > $4 and coalesce(k.phase, 'ready') not in ('setup', 'problem')),
               (count(p.id) filter (where g.number > 0))::int,
               exists (select 1 from instance_settings i where i.key = 'ai.order_calls' and i.value::text <> '0')
             from chapters c join stories s on s.id = c.story_id

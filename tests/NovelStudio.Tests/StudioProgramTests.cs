@@ -39,6 +39,46 @@ public sealed class StudioProgramTests
         Assert.Equal(0L, await kit.SqlAsync<long>("select count(*) from speaking_programs"));
     }
 
+    private static object Amount(long done, long total) => new { done, total };
+
+    [Fact]
+    public async Task The_numbers_of_the_setup_are_checked_and_kept_only_during_it()
+    {
+        await using var kit = await StudioKit.StartAsync();
+        var parts = new { libraries = Amount(3, 30), install = Amount(0, 47), models = Amount(10, 100) };
+        async Task<HttpStatusCode> Post(object body) => (await kit.DoorAsync(HttpMethod.Post, "/state", JsonContent.Create(body))).StatusCode;
+        object Setup(object? parts = null, object? percent = null, object? speed = null, object? left = null) => new { name = "PC", version = "1", phase = "setup", parts, percent, speed, left };
+        async Task<SpeakingProgram> Read() => Assert.Single((await kit.AsAsync(kit.Admin.Token, kit.Service<ReadSpeakers>(), default)).Value);
+
+        foreach (var bad in new[]
+        {
+            Setup(parts: new { libraries = Amount(1, 2), install = Amount(1, 2) }),                              // one is missing
+            Setup(parts: new { libraries = Amount(1, 2), install = Amount(1, 2), coffee = Amount(1, 2) }),       // one is unknown
+            Setup(parts: new { libraries = Amount(1, 2), install = Amount(1, 2), models = Amount(1, 2), coffee = Amount(1, 2) }),
+            Setup(parts: new { libraries = Amount(3, 2), install = Amount(1, 2), models = Amount(1, 2) }),       // more done than there is
+            Setup(parts: new { libraries = Amount(-1, 2), install = Amount(1, 2), models = Amount(1, 2) }),
+            Setup(parts: new { libraries = Amount(1, 20_000_000_000_000), install = Amount(1, 2), models = Amount(1, 2) }),
+            Setup(parts: new { libraries = new { done = 1 }, install = Amount(1, 2), models = Amount(1, 2) }),
+            Setup(percent: 101), Setup(percent: -1), Setup(speed: -1), Setup(speed: 1e12), Setup(left: -1), Setup(left: 1e9),
+        })
+            Assert.Equal(HttpStatusCode.BadRequest, await Post(bad));
+
+        Assert.Equal(HttpStatusCode.NoContent, await Post(Setup(parts, percent: 42.7, speed: 64_000_000.5, left: 480.2)));
+        var program = await Read();
+        Assert.Equal([3L, 30, 0, 47, 10, 100], program.Parts!);
+        Assert.Equal((42, 64_000_000L, 481L), (program.Percent!.Value, program.Speed!.Value, program.Left!.Value));
+
+        // a report of an older program, without them: they are gone, not the old ones
+        Assert.Equal(HttpStatusCode.NoContent, await Post(State("setup", step: "models", done: 1, total: 2)));
+        program = await Read();
+        Assert.Equal(("models", (long[]?)null, (int?)null, (long?)null, (long?)null), (program.Step, program.Parts, program.Percent, program.Speed, program.Left));
+
+        // outside the setup they are not kept
+        Assert.Equal(HttpStatusCode.NoContent, await Post(new { name = "PC", version = "1", phase = "working", parts, percent = 42, speed = 1, left = 1 }));
+        program = await Read();
+        Assert.Equal(((long[]?)null, (int?)null, (long?)null, (long?)null), (program.Parts, program.Percent, program.Speed, program.Left));
+    }
+
     [Fact]
     public async Task A_build_without_the_program_says_so()
     {

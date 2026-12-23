@@ -41,8 +41,11 @@ class Door:
         self.retry_after = retry_after
         self.timeout = timeout
         self._opener = urllib.request.build_opener(_NoRedirect)
+        self.refused = False  # after the first 401 nothing is asked any more: the app counts wrong keys per address
 
     def _once(self, method, path, body, content_type, timeout):
+        if self.refused:
+            raise Refused("the app refused the key")
         headers = {"Authorization": "Bearer " + self._key}
         if content_type:
             headers["Content-Type"] = content_type
@@ -57,6 +60,7 @@ class Door:
                 except (ValueError, AttributeError, OSError):
                     code = ""
             if e.code in (401, 403):
+                self.refused = True
                 raise Refused(f"the app refused the key ({e.code})") from None
             if e.code == 429 or e.code >= 500:
                 raise Offline(f"the app answered {e.code}") from None

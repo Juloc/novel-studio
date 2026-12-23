@@ -53,6 +53,6 @@ class Events:
             if state not in TOLD:
                 continue
             try:
-                self.door.state(self.name, self.version, state)
+                self.door.state(self.name, self.version or "0", state)
             except (Offline, Refused, Rejected):
                 pass  # the next change or the next minute says it again; an older app does not know this yet

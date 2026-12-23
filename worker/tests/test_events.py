@@ -5,7 +5,7 @@ import time
 import unittest
 
 import helpers  # noqa: F401
-from door import Door, Offline
+from door import Door, Offline, Refused
 from events import Events
 from fake_door import FakeDoor
 from models import Card as RealCard
@@ -94,11 +94,16 @@ class Loop(LoopCase):
         runner.one()
         self.assertEqual(out.lines, [{"state": "waiting"}])
 
-    def test_a_refused_key_still_raises(self):
+    def test_after_a_401_nothing_is_asked_any_more(self):
         self.door = Door(self.fake.url, "wrong", self.stop)
         runner, _ = self.run_with_events()
-        with self.assertRaises(Exception):
+        with self.assertRaises(Refused):
             runner.one()
+        asked = len(self.fake.calls)
+        for call in (runner.one, runner.check, lambda: self.door.state("pc", "1", "ready")):
+            with self.assertRaises(Refused):
+                call()
+        self.assertEqual(len(self.fake.calls), asked)
 
 
 if __name__ == "__main__":

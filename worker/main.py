@@ -40,6 +40,8 @@ class Lease:
             except Dropped:
                 self.dropped.set()
                 return
+            except Refused:  # the door asks nothing more; the work ends at its next step
+                return
             except Exception as e:  # a lost connection: the next round tries again
                 log(f"alive did not arrive: {type(e).__name__}")
 
@@ -64,6 +66,8 @@ class Runner:
     def check(self):
         if self.stop.is_set():
             raise Stopping()
+        if self.door.refused:
+            raise Refused("the app refused the key")
         if self.lease and self.lease.dropped.is_set():
             raise Dropped()
 

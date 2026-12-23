@@ -15,6 +15,7 @@ public sealed record ProgramOffer(string Version, string Sha256, long Size);
 public sealed class AppClient : IDisposable
 {
     private readonly HttpClient _http;
+    private volatile string? _refused;
 
     public AppClient(string address, HttpMessageHandler? handler = null)
     {
@@ -26,6 +27,7 @@ public sealed class AppClient : IDisposable
 
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string? key, JsonNode? body, CancellationToken ct, HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
     {
+        if (key is not null && key == _refused) throw new RefusedException();       // once is enough: the app counts wrong keys per address
         using var request = new HttpRequestMessage(method, path);
         if (key is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         if (body is not null) request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
@@ -33,6 +35,7 @@ public sealed class AppClient : IDisposable
         if (key is not null && response.StatusCode == HttpStatusCode.Unauthorized)
         {
             response.Dispose();
+            _refused = key;
             throw new RefusedException();
         }
         return response;

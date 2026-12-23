@@ -27,7 +27,7 @@ internal static class ChapterList
         return new ListRow(new Lead(lead, tone), new Text(chapter.Title), sub, badge)
         {
             Href = "/chapters/" + chapter.Id,
-            Extra = running ? [new Meter(Show.Progress(chapter.State, chapter.Pieces, chapter.Sounds), 100) { LabelKey = "chapter.progress" }] : null,
+            Extra = running ? [new Meter(Progress.Percent(chapter.Way), 100) { LabelKey = "chapter.progress" }] : null,
         };
     }
 }

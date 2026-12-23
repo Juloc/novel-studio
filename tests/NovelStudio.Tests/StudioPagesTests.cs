@@ -50,7 +50,12 @@ public sealed partial class StudioPagesTests
         await kit.RunJobsAsync();
         var running = await HtmlAsync(kit, "/chapters/" + chapter, who);
         Assert.Contains("data-job=\"running\"", running);
-        Assert.Contains("data-job", await HtmlAsync(kit, "/parts/chapters/" + chapter, who));
+        var part = await HtmlAsync(kit, "/parts/chapters/" + chapter, who);
+        Assert.Contains("data-job", part);
+        // the bar of the list and the bar of the chapter's own page say the same
+        static string Share(string html) => System.Text.RegularExpressions.Regex.Match(html, "aria-valuenow=\"([0-9.]+)\"").Groups[1].Value;
+        Assert.NotEqual("", Share(part));
+        Assert.Equal(Share(part), Share(await HtmlAsync(kit, "/parts/chapters", who)));
         await kit.WorkAsync();
 
         var view = await kit.ReadAsync(chapter);

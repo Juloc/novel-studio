@@ -78,7 +78,7 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
         var actions = new List<IComponent>();
         if (_canWrite && chapter.PlaySeconds is not null) actions.Add(new LinkButton(here + "/edit", "chapter.improve", ButtonKind.Primary) { IconName = Ic.Edit });
         actions.Add(new LinkButton("/stories/" + chapter.Story + "/voices", "voices.title", ButtonKind.Quiet) { IconName = "volume" });
-        if (_canWrite) actions.Add(new LinkButton(here + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, InMenu = true });
+        if (_canWrite) actions.Add(new LinkButton(here + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash });
         page.Add(new ActionBar(null, null, [.. actions]));
     }
 

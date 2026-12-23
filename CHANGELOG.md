@@ -2,6 +2,11 @@
 
 Versions follow SemVer. The version stands in `Directory.Build.props`.
 
+## 0.1.0-dev.5 (2026-12-23)
+
+- The list of chapters and the page of a chapter show the same progress.
+- The bar no longer fills from the start each time something changes, and every action of a chapter stands in the bar at the bottom instead of behind the three dots (base 2.0.1-dev.80).
+
 ## 0.1.0-dev.4 (2026-12-23)
 
 - The window of the speaking program has the look of the app and shows the three steps of the setup from the start, with percent, speed and time left; while it speaks, the chapter, the sentence and what comes next.

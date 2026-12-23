@@ -75,7 +75,11 @@ public sealed class CreateChapter(Jobs jobs) : Service<NewChapter, Guid>
 /// <param name="After">The id of the last chapter of the page before.</param>
 public sealed record ChaptersQuery(Guid? After = null, int Limit = PageRequest.DefaultLimit);
 
-public sealed record ChapterHead(Guid Id, Guid Story, string StoryTitle, int Number, string Title, string State, string Ai, double? Seconds, int Pieces, int Sounds);
+/// <param name="Way">How far it is; the same numbers as in <see cref="ChapterView"/>, so the list and the page of the chapter show the same share.</param>
+public sealed record ChapterHead(Guid Id, Guid Story, string StoryTitle, int Number, string Title, string State, double? Seconds, ChapterWay Way);
+
+/// <summary>The numbers the progress of a running chapter is counted from (see <see cref="ChapterView"/> for each).</summary>
+public readonly record struct ChapterWay(string State, string Ai, int Pieces, int Sounds, int Spoken, int Asked, int Voices, int Voiced);
 
 /// <summary>The person's chapters, newest first, one bounded page.</summary>
 [NoTool("the studio is worked by its pages")]
@@ -84,13 +88,17 @@ public sealed class ReadChapters : Service<ChaptersQuery, IReadOnlyList<ChapterH
     public override ServiceInfo Info => new(Op.Read, Words.ReadPermission);
 
     protected override async ValueTask<Result<IReadOnlyList<ChapterHead>>> Run(Call<ChaptersQuery> c) => await c.Sql.QueryAsync("""
-        select c.id, c.story_id, c.story_title, c.number, c.title, c.state, c.ai, p.seconds, n.pieces, n.sounds
+        select c.id, c.story_id, c.story_title, c.number, c.title, c.state, c.ai, p.seconds, n.pieces, n.sounds, n.spoken, n.asked, n.voices, n.voiced
         from (select q.id, q.story_id, s.title as story_title, q.number, q.title, q.state, q.ai, q.play_id from chapters q join stories s on s.id = q.story_id
               where s.user_id = $1 and ($2::uuid is null or q.id < $2) order by q.id desc limit $3) c
         left join plays p on p.id = c.play_id
-        cross join lateral (select count(q.id)::int as pieces, count(x.hash)::int as sounds from pieces q left join sounds x on x.story_id = c.story_id and x.hash = q.sound where q.chapter_id = c.id) n
+        cross join lateral (select count(q.id)::int as pieces, count(x.hash)::int as sounds,
+            (count(q.id) filter (where q.kind <> 'narration'))::int as spoken, (count(q.id) filter (where q.kind <> 'narration' and q.ai_done))::int as asked,
+            (count(distinct q.figure_id))::int as voices, (count(distinct q.figure_id) filter (where g.seed is not null))::int as voiced
+          from pieces q left join sounds x on x.story_id = c.story_id and x.hash = q.sound left join figures g on g.id = q.figure_id where q.chapter_id = c.id) n
         order by c.id desc
-        """, static r => new ChapterHead(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetString(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetDouble(7), r.GetInt32(8), r.GetInt32(9)),
+        """, static r => new ChapterHead(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetString(5), r.IsDBNull(7) ? null : r.GetDouble(7),
+            new ChapterWay(r.GetString(5), r.GetString(6), r.GetInt32(8), r.GetInt32(9), r.GetInt32(10), r.GetInt32(11), r.GetInt32(12), r.GetInt32(13))),
         c.Ct, c.UserId, c.In.After, Math.Clamp(c.In.Limit, 1, PageRequest.MaxLimit));
 }
 
@@ -106,7 +114,10 @@ public sealed class ReadChapters : Service<ChaptersQuery, IReadOnlyList<ChapterH
 /// <param name="Figured">Pieces that a figure says, not the narrator.</param>
 /// <param name="LargeOrders">Large AI jobs are allowed now.</param>
 public sealed record ChapterView(Guid Id, Guid Story, string StoryTitle, int Number, string Title, string State, string Ai, string? AiNote, string? Error, int Pieces, int Sounds, int Unsure, int WrongSound, double? PlaySeconds,
-    int Spoken, int Asked, int Voices, int Voiced, DateTimeOffset? AiWait, bool PcWorking, bool PcSeen, int Figured, bool LargeOrders);
+    int Spoken, int Asked, int Voices, int Voiced, DateTimeOffset? AiWait, bool PcWorking, bool PcSeen, int Figured, bool LargeOrders)
+{
+    public ChapterWay Way => new(State, Ai, Pieces, Sounds, Spoken, Asked, Voices, Voiced);
+}
 
 /// <summary>One chapter with its progress and what it waits for.</summary>
 [NoTool("the studio is worked by its pages")]

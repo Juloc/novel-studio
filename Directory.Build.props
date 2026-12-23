@@ -1,7 +1,7 @@
 <Project>
   <!-- The version of the app, in exactly this one place. /api/health and "About" show it. -->
   <PropertyGroup>
-    <Version>0.1.0-dev.5</Version>
+    <Version>0.1.0-dev.6</Version>
   </PropertyGroup>
   <!-- The build settings and the central package management of the family come with the copy of the base; the versions of the packages are in base/build/Packages.props (see Directory.Packages.props). -->
   <Import Project="base/build/App.props" />

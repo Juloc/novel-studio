@@ -54,6 +54,7 @@ public static class NovelStudioHost
         [
             new("/", "nav.chapters", "headphones", Studio.Words.ReadPermission),
             new("/settings", "settings.title", "sliders", Permissions.Session, Foot: true),
+            new("/settings/translation", "translate.title", "globe", Permissions.Session, SubKey: "translate.sub"),
             new("/settings/worker", "worker.title", "cpu", Studio.Words.WorkerPermission, SettingsGroup: "settings.group.system", SubKey: "worker.sub"),
         ],
         Roles =

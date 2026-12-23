@@ -38,7 +38,7 @@ public static class PcAnswers
         var from = source.Trim();
         var speech = IsWhole(from, '「', '」');
         var thought = !speech && IsWhole(from, '『', '』');
-        var converted = Convert(text, open, close, inOpen, inClose);
+        var converted = Convert(speech || thought ? Unsingle(text) : text, open, close, inOpen, inClose);
         if (speech || thought)
         {
             var inner = Inside(converted, open, close, inOpen, inClose).Trim().TrimEnd(',').Trim();
@@ -69,6 +69,16 @@ public static class PcAnswers
             else if (line[i] == close && --depth == 0) return i == line.Length - 1;
         }
         return false;
+    }
+
+    // the model puts a thought between single straight quotes, 'so': around a line that is only speech or a thought they are read as its marks. An apostrophe inside stands between letters
+    private static string Unsingle(string text)
+    {
+        if (text.Length < 2 || text[0] is not ('\'' or '‚' or '‘')) return text;
+        for (var i = text.Length - 1; i > 0; i--)
+            if (text[i] is '\'' or '‘' or '’' && (i == text.Length - 1 || !char.IsLetter(text[i + 1])))
+                return "\"" + text[1..i] + "\"" + text[(i + 1)..];
+        return text;
     }
 
     // every pair of marks becomes the pair of the story's language; a pair inside another one the single marks. Whether a mark opens is read from what stands around it: the model mixes all kinds

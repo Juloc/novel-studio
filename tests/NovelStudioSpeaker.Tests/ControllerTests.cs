@@ -105,7 +105,8 @@ public class ControllerTests : IDisposable
         static string Print(string file) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
         File.WriteAllText(Path.Combine(_temp.Folders.Python, ".libraries"), Print(Path.Combine(workers, "requirements.lock")));
         Directory.CreateDirectory(_temp.Folders.Models);
-        File.WriteAllText(Path.Combine(_temp.Folders.Models, ".fetched"), Print(Path.Combine(workers, "fetch.py")));
+        // what 0.1.0-dev.3 wrote: the hash of its fetch.py
+        File.WriteAllText(Path.Combine(_temp.Folders.Models, ".fetched"), "77b48e383b1f91f31d3f7c73ba365424892778b6d6ba78d1db429809e7cebc48");
     }
 
     [Fact]

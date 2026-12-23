@@ -1,6 +1,6 @@
 namespace NovelStudio.Speaker;
 
-public sealed record Report(string Phase, string? Step = null, long? Done = null, long? Total = null, string? Code = null);
+public sealed record Report(string Phase, string? Step = null, long? Done = null, long? Total = null, string? Code = null, SetupProgress? Setup = null);
 
 /// <summary>
 /// What the program itself tells the app (the setup and problems; ready, working and waiting come from the worker): at a change,

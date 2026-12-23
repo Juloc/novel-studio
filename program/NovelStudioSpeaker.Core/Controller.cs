@@ -285,9 +285,11 @@ public sealed class Controller
                 Show(View.Of(_texts, ViewKind.Setup));
                 await setup.RunAsync(p =>
                 {
-                    _setupFraction = (double)p.AllDone / p.AllTotal;
-                    reporter.Set(new Report("setup", p.Step, p.Done, p.Total));
-                    Show(View.Of(_texts, ViewKind.Setup, _setupFraction, p.Installing ? _texts.InstallSentence : _texts.SetupSentence(_setupFraction.Value, p.AllTotal - p.AllDone)));
+                    _setupFraction = p.Percent / 100.0;
+                    reporter.Set(new Report("setup", p.Step, p.Done, p.Total, Setup: p));
+                    var parts = p.Parts;
+                    var remaining = parts.Libraries.Total - parts.Libraries.Done + parts.Models.Total - parts.Models.Done;
+                    Show(View.Of(_texts, ViewKind.Setup, _setupFraction, p.Installing ? _texts.InstallSentence : _texts.SetupSentence(_setupFraction.Value, remaining)));
                 }, ct);
             }
             setup.WritePaths();
@@ -386,7 +388,7 @@ public sealed class Controller
         {
             if (reporter.Due() is { } r)
             {
-                try { await client.StateAsync(key, WorkerName(_computer), _version, r.Phase, r.Step, r.Done, r.Total, r.Code, ct); }
+                try { await client.StateAsync(key, WorkerName(_computer), _version, r.Phase, r.Step, r.Done, r.Total, r.Code, ct, r.Setup); }
                 catch (HttpRequestException) { /* the next round says it again */ }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
             }

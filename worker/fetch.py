@@ -76,6 +76,16 @@ class Progress:
                 say({"done": self.done, "total": self.total, "loaded": self.loaded, "now": self.now})
 
 
+def replace(source, target, wait=time.sleep):
+    """os.replace; on Windows a virus scanner can hold a fresh file for a moment, so a refusal is tried again."""
+    for attempt in range(1, 20):
+        try:
+            return os.replace(source, target)
+        except PermissionError:
+            wait(min(attempt, 5) * 0.1)
+    os.replace(source, target)
+
+
 def sha256_of(path):
     digest = hashlib.sha256()
     with open(path, "rb") as f:
@@ -143,7 +153,7 @@ class Part:
             self.saved = now
             with open(self.map + ".new", "w", encoding="ascii") as f:
                 json.dump({"size": self.size, "range": self.range_size, "done": self.done}, f)
-            os.replace(self.map + ".new", self.map)
+            replace(self.map + ".new", self.map)
 
     def others_load_it(self):
         return self.owner not in (None, threading.get_ident())
@@ -152,7 +162,7 @@ class Part:
         if os.path.getsize(self.path) != self.size or (self.sha256 and sha256_of(self.path) != self.sha256):
             remove(self.path, self.map)
             raise Failed(f"{self.name}: the file is not what the hub says")
-        os.replace(self.path, self.target)
+        replace(self.path, self.target)
         remove(self.map)
 
 
@@ -295,7 +305,8 @@ def main(argv=None):
         if e.errno == errno.ENOSPC:
             say({"error": "disk_full"})
             return 2
-        print(f"download failed: {type(e).__name__}: {getattr(e, 'reason', e.strerror)}", file=sys.stderr)
+        name = f" ({os.path.basename(e.filename)})" if e.filename else ""
+        print(f"download failed: {type(e).__name__}: {getattr(e, 'reason', e.strerror)}{name}", file=sys.stderr)
         say({"error": "download_failed"})
         return 1
     except (Failed, ValueError, KeyError) as e:

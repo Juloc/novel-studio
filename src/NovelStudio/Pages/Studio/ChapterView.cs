@@ -49,12 +49,15 @@ internal static class Progress
                 break;
             }
             view.Apply(new JobEvent(++seq, now, "step", step.Key, "done"));
+            // while it waits for the person nothing runs: the figures are done, the speakers are not started
+            if (way.State == Words.Checking && step.State == Words.Figures) break;
         }
         return view;
     }
 
     private static IComponent? Waiting(ChapterView chapter, DateTimeOffset now)
     {
+        if (chapter.State == Words.Checking) return Notice.Info(new T("wait.figures"));
         if (chapter.AiWait is { } until && until > now)
             return Notice.Info(new Written((ref Html h, object? _) => h.T("wait.ai", ("time", h.StampText(until)))));
         if (chapter.State is not (Words.Voices or Words.Speaking or Words.Mixing)) return null;
@@ -63,17 +66,30 @@ internal static class Progress
     }
 }
 
+/// <summary>What the live region of a chapter's page holds: the progress and, from the end of the figures step on, the figures.</summary>
+internal static class ChapterLive
+{
+    public static IComponent Of(ChapterView chapter, DateTimeOffset now, bool canWrite, FormState form)
+    {
+        var progress = Progress.Of(chapter, now);
+        var parts = Show.Running(chapter.State) && chapter.Listed ? [progress, FigureCheck.Of(chapter, canWrite, form)] : new[] { progress };
+        return new El(Tag.Div, parts).Class("stack");
+    }
+}
+
 [Part("/parts/chapters/{id:guid}", Words.ReadPermission)]
 public sealed class ChapterProgressPart(ReadChapter read, TimeProvider clock) : Part
 {
     private ChapterView? _chapter;
+    private bool _canWrite;
 
     public override async ValueTask Load(PageContext c)
     {
         var result = await c.Run(read, c.RouteGuid("id") ?? Guid.Empty);
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _chapter = result.Value;
+        _canWrite = c.Allows(Words.WritePermission);
     }
 
-    public override IComponent Define() => Progress.Of(_chapter!, clock.GetUtcNow());
+    public override IComponent Define() => ChapterLive.Of(_chapter!, clock.GetUtcNow(), _canWrite, FormState.New());
 }

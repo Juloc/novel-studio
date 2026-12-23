@@ -2,6 +2,12 @@
 
 Versions follow SemVer. The version stands in `Directory.Build.props`.
 
+## 0.1.0-dev.7
+
+- A chapter shows the figures that were found in it, with how often each is named. You can change them, put two together, take one out or add one that is missing.
+- A chapter with new figures waits for "Fine, go on" before the speakers are looked for. A switch turns the waiting off; the bell tells you when a chapter waits.
+- The role of a figure is written in the story's language.
+
 ## 0.1.0-dev.6
 
 - A chapter in another language than the story's, for example a Japanese one for a German story, is translated by the AI first; then it becomes the audio play as usual. The original is kept.

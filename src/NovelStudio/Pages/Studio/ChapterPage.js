@@ -1,4 +1,20 @@
-// The chapter page with script: a press on a piece plays the audio play from there, and the piece being heard is marked. Without script the rows lead to the file at that time.
+// The chapter page with script. While a dialog is open (a figure being changed) the live region does not ask again: a chapter that ends then would read the page again and lose the edit.
+customElements.whenDefined('b-region').then(() => {
+  for (const region of document.querySelectorAll('b-region')) {
+    const ask = region.refresh.bind(region);
+    let waiting = false;
+    region.refresh = () => {
+      const open = document.querySelector('dialog[open]');
+      if (!open) return ask();
+      if (waiting) return undefined;
+      waiting = true;
+      open.addEventListener('close', () => { waiting = false; region.refresh(); }, { once: true });
+      return undefined;
+    };
+  }
+});
+
+// And: a press on a piece plays the audio play from there, and the piece being heard is marked. Without script the rows lead to the file at that time.
 const player = document.querySelector('audio.media-audio');
 const rows = () => [...document.querySelectorAll('a.row[href*="/play#t="]')];
 const start = (row) => Number(row.getAttribute('href').split('#t=')[1]);

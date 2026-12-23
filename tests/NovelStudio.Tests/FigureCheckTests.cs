@@ -81,7 +81,8 @@ public sealed partial class FigureCheckTests
         // the next chapter of the story finds nothing new: it does not wait
         var second = await AnotherAsync(kit, chapter);
         await kit.RunJobsAsync();
-        Assert.Equal(Words.Voices, (await kit.ReadAsync(second)).State);
+        // the same text: its sounds are there already, so only the audio play is missing
+        Assert.Equal(Words.Mixing, (await kit.ReadAsync(second)).State);
         Assert.Equal([false, false], (await kit.ReadAsync(second)).Figures.Select(f => f.Fresh));
     }
 
@@ -150,9 +151,8 @@ public sealed partial class FigureCheckTests
         Assert.True((await kit.AsAsync(kit.Owner.Token, kit.Service<SetPiece>(), new PieceChange(piece.Id, Figure: number))).Ok);
         await kit.WorkAsync();
         Assert.True((await kit.AsAsync(kit.Owner.Token, kit.Service<MergeFigure>(), new FigureMerge(other, mira))).Ok);
-        var made = await kit.WorkAsync();
-        Assert.Contains("speak", made);
-        Assert.Equal("mix", made[^1]);
+        // the sentence sounds as it did before under Mira: that sound is kept, only the audio play is put together again
+        Assert.Equal(["mix"], await kit.WorkAsync());
         Assert.Equal((Words.Done, 1), ((await kit.ReadAsync(chapter)).State, (await kit.PiecesAsync(chapter))[1].Figure));
         Assert.Equal("invalid", (await kit.AsAsync(kit.Owner.Token, kit.Service<MergeFigure>(), new FigureMerge(mira, mira))).Error!.Code);
     }

@@ -88,6 +88,8 @@ public sealed class StudioProgramTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await kit.DoorAsync(HttpMethod.Get, "/now", key: "")).StatusCode);
         var other = await kit.ConnectAsync(47801, scope: "something");
         Assert.Equal(HttpStatusCode.Unauthorized, (await kit.DoorAsync(HttpMethod.Get, "/now", key: other.Key)).StatusCode);
+        // the program belongs to the person who allowed it: here the one the chapters are of
+        await kit.SqlAsync("update connected_apps set granted_by = $1", kit.Owner.Id);
         var empty = await Now();
         Assert.Equal((JsonValueKind.Null, 0), (empty.GetProperty("current").ValueKind, empty.GetProperty("next").GetArrayLength()));
 
@@ -101,15 +103,114 @@ public sealed class StudioProgramTests
         var current = now.GetProperty("current");
         Assert.Equal(("Die Brücke", "Kapitel 1", 0), (current.GetProperty("novel").GetString(), current.GetProperty("chapter").GetString(), current.GetProperty("done").GetInt32()));
         Assert.True(current.GetProperty("total").GetInt32() > 0);
-        Assert.Equal(["novel", "chapter", "done", "total"], current.EnumerateObject().Select(p => p.Name));
-        Assert.All(now.GetProperty("next").EnumerateArray(), n => Assert.Equal(["novel", "chapter", "total"], n.EnumerateObject().Select(p => p.Name)));
+        // what an older program reads stands as before; the rest is new
+        Assert.Equal(["novel", "chapter", "done", "total", "id", "own", "step", "voices", "figure", "text", "number", "left"], current.EnumerateObject().Select(p => p.Name));
+        Assert.All(now.GetProperty("next").EnumerateArray(), n => Assert.Equal(["novel", "chapter", "total", "id", "own", "done"], n.EnumerateObject().Select(p => p.Name)));
+        Assert.Equal(("voices", true, JsonValueKind.Null), (current.GetProperty("step").GetString(), current.GetProperty("own").GetBoolean(), current.GetProperty("left").ValueKind));
+        Assert.Equal(0, current.GetProperty("voices").GetProperty("done").GetInt32());
+        Assert.True(current.GetProperty("voices").GetProperty("total").GetInt32() > 0);
 
         // the task another program holds is that program's
         var second = await kit.ConnectAsync(47802);
+        await kit.SqlAsync("update connected_apps set granted_by = $1 where id = $2", kit.Owner.Id, second.Id);
         Assert.Equal(JsonValueKind.Null, (await Now(second.Key)).GetProperty("current").ValueKind);
         // a lease that ran out is nobody's
         await kit.SqlAsync("update worker_tasks set lease_until = now() - interval '1 minute' where lease = $1", taken.GetProperty("id").GetGuid());
         Assert.Equal(JsonValueKind.Null, (await Now()).GetProperty("current").ValueKind);
+    }
+
+    [Fact]
+    public async Task A_chapter_moved_to_the_front_is_finished_first_and_the_interrupted_one_right_after_it()
+    {
+        await using var kit = await StudioKit.StartAsync(ai: new StandInAi());
+        await kit.SqlAsync("update connected_apps set granted_by = $1", kit.Owner.Id);
+        var chapters = new List<Guid>();
+        for (var i = 1; i <= 3; i++) chapters.Add(await kit.CreateAsync($"Der {i}. Morgen war grau.\n„Komm“, sagte Mira.\n"));
+        await kit.RunJobsAsync();
+        Task<HttpResponseMessage> First(Guid chapter) => kit.DoorAsync(HttpMethod.Post, "/first", JsonContent.Create(new { chapter }));
+        async Task<List<Guid>> Order()
+        {
+            var now = await (await kit.DoorAsync(HttpMethod.Get, "/now")).Content.ReadFromJsonAsync<JsonElement>();
+            return now.GetProperty("next").EnumerateArray().Select(n => n.GetProperty("id").GetGuid()).ToList();
+        }
+
+        // the voices are made, the three chapters wait to be spoken, the first of them is being spoken
+        while (await kit.SqlAsync<long>("select count(*) from worker_tasks where kind = 'clip'") > 0) await kit.WorkAsync(most: 1);
+        var taken = await (await kit.TakeAsync()).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("speak", taken.GetProperty("kind").GetString());
+        var spoken = await (await kit.DoorAsync(HttpMethod.Get, "/now")).Content.ReadFromJsonAsync<JsonElement>();
+        var current = spoken.GetProperty("current");
+        Assert.Equal((chapters[0], "speaking", 1), (current.GetProperty("id").GetGuid(), current.GetProperty("step").GetString(), current.GetProperty("number").GetInt32()));
+        Assert.Contains("Morgen", current.GetProperty("text").GetString());
+        var made = await kit.SqlAsync<long>("select count(*) from sounds");
+        var open = await kit.SqlAsync<long>("select count(*) from worker_tasks");
+
+        Assert.Equal(HttpStatusCode.NoContent, (await First(chapters[2])).StatusCode);
+        Assert.Equal([chapters[2], chapters[1]], await Order());
+        // nothing is made again, and the running task ends normally
+        Assert.Equal((made, open), (await kit.SqlAsync<long>("select count(*) from sounds"), await kit.SqlAsync<long>("select count(*) from worker_tasks")));
+        Assert.Equal(HttpStatusCode.NoContent, (await kit.DoorAsync(HttpMethod.Post, $"/tasks/{taken.GetProperty("id").GetGuid()}/alive")).StatusCode);
+        await kit.SqlAsync("update worker_tasks set state = 'waiting', lease = null, lease_until = null, takes = 0 where state = 'leased'");
+
+        // the whole third chapter, then the interrupted first one, then the second
+        var order = new List<Guid>();
+        while (true)
+        {
+            var response = await kit.TakeAsync();
+            if (response.StatusCode == HttpStatusCode.NoContent) break;
+            var task = await response.Content.ReadFromJsonAsync<JsonElement>();
+            var chapter = await kit.SqlAsync<Guid>("select chapter_id from worker_tasks where lease = $1", task.GetProperty("id").GetGuid());
+            if (order.Count == 0 || order[^1] != chapter) order.Add(chapter);
+            await kit.SqlAsync("update worker_tasks set state = 'waiting', lease = null, lease_until = null, takes = 0 where state = 'leased'");
+            // done by hand: the mix of the chapter in front must come before the others are spoken
+            await kit.WorkAsync(most: 1);
+        }
+        Assert.Equal([chapters[2], chapters[0], chapters[1]], order);
+        // a chapter that is done is back in its normal place
+        Assert.Equal(0L, await kit.SqlAsync<long>("select count(*) from chapters where front is not null"));
+    }
+
+    [Fact]
+    public async Task A_voice_filed_under_another_chapter_of_the_story_comes_with_the_chapter_in_front()
+    {
+        await using var kit = await StudioKit.StartAsync(ai: new StandInAi());
+        await kit.SqlAsync("update connected_apps set granted_by = $1", kit.Owner.Id);
+        await kit.CreateAsync("Der Morgen war grau.\n");
+        var first = await kit.CreateAsync("Der Abend war lau.\n„Komm“, sagte Mira.\n");
+        var story = (await kit.ReadAsync(first)).Story;
+        var second = (await kit.AsAsync(kit.Owner.Token, kit.Service<CreateChapter>(), new NewChapter("Kapitel 2", "„Geh“, sagte Mira.\n", Story: story))).Value;
+        await kit.RunJobsAsync();
+
+        Assert.Equal(HttpStatusCode.NoContent, (await kit.DoorAsync(HttpMethod.Post, "/first", JsonContent.Create(new { chapter = second }))).StatusCode);
+        var task = await (await kit.TakeAsync()).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(story, await kit.SqlAsync<Guid>("select story_id from worker_tasks where lease = $1", task.GetProperty("id").GetGuid()));
+    }
+
+    [Fact]
+    public async Task Another_persons_chapters_count_but_have_no_name_no_text_and_cannot_be_moved()
+    {
+        await using var kit = await StudioKit.StartAsync(ai: new StandInAi());
+        var chapter = await kit.CreateAsync("Der Morgen war grau.\n„Komm“, sagte Mira.\n");
+        await kit.RunJobsAsync();
+        // the program was allowed by the administrator, the chapter is a member's
+        Assert.Equal(HttpStatusCode.NotFound, (await kit.DoorAsync(HttpMethod.Post, "/first", JsonContent.Create(new { chapter }))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await kit.DoorAsync(HttpMethod.Post, "/first", JsonContent.Create(new { chapter = Guid.NewGuid() }))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await kit.DoorAsync(HttpMethod.Post, "/first", JsonContent.Create(new { }))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await kit.DoorAsync(HttpMethod.Post, "/first", JsonContent.Create(new { chapter }), key: "")).StatusCode);
+
+        var next = (await (await kit.DoorAsync(HttpMethod.Get, "/now")).Content.ReadAsStringAsync());
+        Assert.DoesNotContain("Kapitel", next);
+        Assert.DoesNotContain("Die Br", next);
+        Assert.DoesNotContain(chapter.ToString(), next);
+        Assert.Contains("\"own\":false", next);
+
+        while (await kit.SqlAsync<long>("select count(*) from worker_tasks where kind = 'clip'") > 0) await kit.WorkAsync(most: 1);
+        await kit.TakeAsync();
+        var spoken = await (await kit.DoorAsync(HttpMethod.Get, "/now")).Content.ReadFromJsonAsync<JsonElement>();
+        var current = spoken.GetProperty("current");
+        Assert.Equal(("", "", false), (current.GetProperty("novel").GetString(), current.GetProperty("chapter").GetString(), current.GetProperty("own").GetBoolean()));
+        Assert.True(current.GetProperty("total").GetInt32() > 0);
+        foreach (var hidden in new[] { "id", "figure", "text", "number" }) Assert.Equal(JsonValueKind.Null, current.GetProperty(hidden).ValueKind);
     }
 
     [Fact]

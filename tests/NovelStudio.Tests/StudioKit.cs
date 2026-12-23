@@ -134,10 +134,10 @@ internal sealed class StudioKit : IAsyncDisposable
     }
 
     /// <summary>A worker that does every task with made-up files and numbers; returns the kinds in the order it got them.</summary>
-    public async Task<List<string>> WorkAsync(Func<string, JsonElement, bool>? only = null)
+    public async Task<List<string>> WorkAsync(Func<string, JsonElement, bool>? only = null, int most = int.MaxValue)
     {
         var done = new List<string>();
-        while (true)
+        while (done.Count < most)
         {
             var response = await TakeAsync();
             if (response.StatusCode == HttpStatusCode.NoContent) return done;
@@ -174,6 +174,7 @@ internal sealed class StudioKit : IAsyncDisposable
             var finished = await DoorAsync(HttpMethod.Post, $"/tasks/{id}/done", JsonContent.Create(new { output }));
             Assert.Equal(HttpStatusCode.NoContent, finished.StatusCode);
         }
+        return done;
     }
 
     public async ValueTask DisposeAsync() => await App.DisposeAsync();

@@ -28,6 +28,8 @@ public static class WorkerDoor
         return true;
     }
 
+    private static readonly Error NoProgram = Error.NotFound("no_program", "This build of the app carries no program.");
+
     public static void Map(IEndpointRouteBuilder app)
     {
         app.MapPost(Prefix + "/tasks/take", async (HttpContext ctx, TakeTask service) =>
@@ -60,6 +62,23 @@ public static class WorkerDoor
             {
                 await RefuseAsync(ctx, new Error(ErrorKind.TooLarge, "too_large", "The file is too large."));
             }
+        });
+        app.MapPost(Prefix + "/state", async (HttpContext ctx, PutSpeakerState service) =>
+        {
+            if (await BodyAsync<SpeakerReport>(ctx) is not { } input) return;
+            await NoContentAsync(ctx, await RunAsync(ctx, service, input with { App = ConnectedApps.Current(ctx)!.Id }));
+        });
+        app.MapGet(Prefix + "/program", async (HttpContext ctx, SpeakerProgram program, AppInfo info) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            if (await program.ReadAsync(ctx.RequestAborted) is not { } data) await RefuseAsync(ctx, NoProgram);
+            else await ctx.Response.WriteAsJsonAsync(new { version = info.Version, sha256 = data.Sha256, size = data.Size }, Json, ctx.RequestAborted);
+        });
+        app.MapGet(Prefix + "/program/file", async (HttpContext ctx, SpeakerProgram program) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            if (await program.ReadAsync(ctx.RequestAborted) is not { } data) await RefuseAsync(ctx, NoProgram);
+            else await Results.File(data.Path, "application/octet-stream", enableRangeProcessing: true).ExecuteAsync(ctx);
         });
         app.MapGet(Prefix + "/sounds/{hash}", async (HttpContext ctx, string hash, ReadWorkerSound service) =>
         {

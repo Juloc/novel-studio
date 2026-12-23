@@ -55,9 +55,9 @@ internal sealed class StudioKit : IAsyncDisposable
     public (Guid Id, string Token) Admin { get; private set; }
     public string Key { get; private set; } = "";
 
-    public static async Task<StudioKit> StartAsync(IChapterAi? ai = null)
+    public static async Task<StudioKit> StartAsync(IChapterAi? ai = null, SpeakerProgram? program = null)
     {
-        var app = await AppKit.StartAsync(background: false, services: ai is null ? null : s => s.TryAddSingleton(ai));
+        var app = await AppKit.StartAsync(background: false, services: s => { if (ai is not null) s.TryAddSingleton(ai); if (program is not null) s.TryAddSingleton(program); });
         var kit = new StudioKit { App = app, Owner = await app.AddPersonAsync("Test Owner", "member"), Admin = await app.AddPersonAsync("Test Admin", "admin") };
         kit.Key = (await kit.ConnectAsync(47800)).Key;
         return kit;

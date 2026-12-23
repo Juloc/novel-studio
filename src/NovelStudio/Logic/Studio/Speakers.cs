@@ -9,6 +9,14 @@ public static class Speakers
     /// <summary>The one right of the app (<c>BaseAppOptions.Connect</c>): read the texts and send their sound.</summary>
     public const string Scope = "speak";
 
+    public const string Setup = "setup", Ready = "ready", Working = "working", Waiting = "waiting", Problem = "problem";
+
+    public static readonly string[] Phases = [Setup, Ready, Working, Waiting, Problem];
+    public static readonly string[] Steps = ["python", "libraries", "models"];
+    public static readonly string[] Codes = ["no_card", "disk_full", "download_failed", "install_failed", "worker_stopped"];
+
+    public const int MostName = 100, MostVersion = 40;
+
     /// <summary>Remembers that the program asked, at most once a minute.</summary>
     public static Task SeenAsync(NpgsqlDataSource db, Guid app, DateTimeOffset now, CancellationToken ct) =>
         db.ExecAsync("insert into speaking_programs (app_id, seen_at) values ($1, $2) on conflict (app_id) do update set seen_at = excluded.seen_at where speaking_programs.seen_at < $3", ct, app, now, now.AddMinutes(-1));

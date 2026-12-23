@@ -76,6 +76,7 @@ public static class NovelStudioHost
         app.MapBase();
         Studio.WorkerDoor.Map(app);
         Studio.SoundRoutes.Map(app);
+        Studio.ProgramRoutes.Map(app);
         // "your chapters moved on": the pages of a person ask again (ChapterNews publishes after the committed writes of the jobs and the worker)
         app.MapLiveStream("/api/live/chapters", Studio.Words.ReadPermission, caller => Studio.ChapterNews.Topic(caller.UserId));
         return app;
@@ -86,6 +87,8 @@ public static class NovelStudioHost
     {
         services.AddSingleton(new Studio.StudioFiles(Path.Combine(configuration["BASE_DATA"] ?? "data", "novel")));
         services.TryAddSingleton<Studio.IChapterAi, Studio.ChapterAi>();
+        // the program on the PC that the image carries beside the app (docs/PROGRAM.md); a build without it has none
+        services.TryAddSingleton(new Studio.SpeakerProgram(Path.Combine(AppContext.BaseDirectory, "program", "NovelStudioSpeaker.exe")));
         services.AddAiPurposes(Studio.ChapterAi.Purposes);
         services.AddSingleton<IJobHandler, Studio.SplitJob>();
         services.AddSingleton<IJobHandler, Studio.FiguresJob>();

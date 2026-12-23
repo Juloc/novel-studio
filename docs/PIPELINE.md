@@ -80,6 +80,7 @@ Everything is JSON in UTF-8 unless it says otherwise. Errors are base's `{"error
 | `POST /tasks/take` `{"kinds":["clip","speak","mix"],"worker":"name"}` | `200` a task `{"id","kind","lease":300,"input":{...}}` or `204` |
 | `POST /tasks/{id}/alive` | `204`, the lease starts again; `410` when the task is no longer wanted: drop it |
 | `GET /sounds/{hash}` | the sound, `audio/flac` |
+| `POST /state`, `GET /program`, `GET /program/file` | what the program says and fetches: [PROGRAM.md](PROGRAM.md) |
 | `PUT /tasks/{id}/files/{name}` | one file of the result (`audio/flac`, for the mix `audio/mp4`), at most 200 MB for the mix and 20 MB else; `204` |
 | `POST /tasks/{id}/done` `{"output":{...}}` | `204`; the files named in it must be there, else `409` |
 | `POST /tasks/{id}/failed` `{"code","message"}` | `204`; tried again, given up after 3 |

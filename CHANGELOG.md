@@ -5,6 +5,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 ## Unreleased
 
 - The program on the PC connects with one click through base's connect protocol (right `speak`). The key a person copied is gone, with its table; an old key no longer works.
+- The app tells the connected programs which version of the speaking program it carries and sends it; an administrator downloads it at `/settings/worker/program`, the name of the file carries the address of the app.
 
 ## 0.1.0-dev.2 (2026-12-23)
 

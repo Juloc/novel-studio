@@ -80,7 +80,7 @@ public sealed class StudioProgramTests
     }
 
     [Fact]
-    public async Task Now_shows_what_this_program_speaks_and_at_most_three_next()
+    public async Task Now_shows_what_this_program_speaks_and_what_comes_next()
     {
         await using var kit = await StudioKit.StartAsync(ai: new StandInAi());
         async Task<JsonElement> Now(string? key = null) => await (await kit.DoorAsync(HttpMethod.Get, "/now", key: key)).Content.ReadFromJsonAsync<JsonElement>();
@@ -96,7 +96,7 @@ public sealed class StudioProgramTests
         for (var i = 1; i <= 5; i++) await kit.CreateAsync($"Der {i}. Morgen war grau.\n„Komm“, sagte Mira.\n");
         await kit.RunJobsAsync();
         var waiting = await Now();
-        Assert.Equal((JsonValueKind.Null, 3), (waiting.GetProperty("current").ValueKind, waiting.GetProperty("next").GetArrayLength()));
+        Assert.Equal((JsonValueKind.Null, 5), (waiting.GetProperty("current").ValueKind, waiting.GetProperty("next").GetArrayLength()));
 
         var taken = await (await kit.TakeAsync()).Content.ReadFromJsonAsync<JsonElement>();
         var now = await Now();

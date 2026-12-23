@@ -20,7 +20,7 @@ public sealed class Temp : IDisposable
 
 public sealed record Asked(string Method, string Path, string? Authorization, string Body, string? Range);
 
-public sealed record Answer(int Status, byte[]? Body = null, string? Location = null, int Cut = -1)
+public sealed record Answer(int Status, byte[]? Body = null, string? Location = null, int Cut = -1, bool NoRanges = false, int Delay = 0)
 {
     public static Answer Json(string json, int status = 200) => new(status, Encoding.UTF8.GetBytes(json));
 }
@@ -52,29 +52,67 @@ public sealed class FakeServer : IDisposable
                 try
                 {
                     var context = await _listener.GetContextAsync();
-                    using var reader = new StreamReader(context.Request.InputStream);
-                    var asked = new Asked(context.Request.HttpMethod, context.Request.Url!.AbsolutePath, context.Request.Headers["Authorization"], await reader.ReadToEndAsync(), context.Request.Headers["Range"]);
-                    lock (_asked) _asked.Add(asked);
-                    var a = answer(asked);
-                    var body = a.Body ?? [];
-                    var from = asked.Range is { } range && a.Status == 200 ? int.Parse(range[6..^1], System.Globalization.CultureInfo.InvariantCulture) : 0;
-                    context.Response.StatusCode = from > 0 ? 206 : a.Status;
-                    if (a.Location is not null) context.Response.Headers["Location"] = a.Location;
-                    var left = body.Length - from;
-                    context.Response.ContentLength64 = left;
-                    if (a.Cut >= 0)
-                    {
-                        await context.Response.OutputStream.WriteAsync(body.AsMemory(from, Math.Min(a.Cut, left)));
-                        await context.Response.OutputStream.FlushAsync();
-                        context.Response.Abort();
-                        continue;
-                    }
-                    if (context.Response.StatusCode != 204) await context.Response.OutputStream.WriteAsync(body.AsMemory(from));
-                    context.Response.Close();
+                    _ = Task.Run(() => HandleAsync(context, answer));
                 }
-                catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or InvalidOperationException or IOException) { }
+                catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or InvalidOperationException) { }
             }
         });
+    }
+
+    private int _atOnce;
+
+    /// <summary>The most requests that were answered at the same time.</summary>
+    public int Most { get; private set; }
+
+    private async Task HandleAsync(HttpListenerContext context, Func<Asked, Answer> answer)
+    {
+        var counted = false;
+        try
+        {
+            using var reader = new StreamReader(context.Request.InputStream);
+            var asked = new Asked(context.Request.HttpMethod, context.Request.Url!.AbsolutePath, context.Request.Headers["Authorization"], await reader.ReadToEndAsync(), context.Request.Headers["Range"]);
+            lock (_asked)
+            {
+                _asked.Add(asked);
+                Most = Math.Max(Most, ++_atOnce);
+                counted = true;
+            }
+            var a = answer(asked);
+            var body = a.Body ?? [];
+            var (from, to) = (0, body.Length);
+            var ranged = false;
+            if (asked.Range is { } range && a.Status == 200 && !a.NoRanges)
+            {
+                var ends = range[6..].Split('-');
+                from = int.Parse(ends[0], System.Globalization.CultureInfo.InvariantCulture);
+                if (ends[1].Length > 0) to = int.Parse(ends[1], System.Globalization.CultureInfo.InvariantCulture) + 1;
+                ranged = true;
+            }
+            if (a.Delay > 0) await Task.Delay(a.Delay);
+            context.Response.StatusCode = ranged ? 206 : a.Status;
+            if (a.Location is not null) context.Response.Headers["Location"] = a.Location;
+            var left = to - from;
+            context.Response.ContentLength64 = left;
+            lock (_asked)
+            {
+                _atOnce--;
+                counted = false;
+            }
+            if (a.Cut >= 0)
+            {
+                await context.Response.OutputStream.WriteAsync(body.AsMemory(from, Math.Min(a.Cut, left)));
+                await context.Response.OutputStream.FlushAsync();
+                context.Response.Abort();
+                return;
+            }
+            if (context.Response.StatusCode != 204) await context.Response.OutputStream.WriteAsync(body.AsMemory(from, left));
+            context.Response.Close();
+        }
+        catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or InvalidOperationException or IOException) { }
+        finally
+        {
+            if (counted) lock (_asked) _atOnce--;
+        }
     }
 
     public string Url { get; private set; }

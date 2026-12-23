@@ -36,25 +36,6 @@ public class ScreenTests
     }
 
     [Fact]
-    public void The_drive_with_the_most_room_is_chosen_and_a_full_one_cannot_be()
-    {
-        var (items, chosen) = Drives.Offer(new Texts(true), [new("E:\\", 239L << 30), new("C:\\", 126L << 30), new("D:\\", 24_000_000_000)]);
-        Assert.Equal(["C:\\", "D:\\", "E:\\"], items.Select(i => i.Root));
-        Assert.Equal([true, false, true], items.Select(i => i.Selectable));
-        Assert.Equal("E:\\", chosen);
-        Assert.Equal("E: · 239 GB frei", items[2].Label);
-        Assert.Null(Drives.Offer(new Texts(true), [new("C:\\", 1)]).Chosen);
-    }
-
-    [Fact]
-    public void Beside_the_small_data_on_its_own_drive_else_a_folder_at_the_top()
-    {
-        var data = Path.Combine(Path.GetTempPath(), "data");
-        Assert.Equal(data, Drives.LargeFolder(data, Path.GetPathRoot(data)!));
-        Assert.Equal(Path.Combine("Q:\\", "NovelStudioSpeaker"), Drives.LargeFolder(data, "Q:\\"));
-    }
-
-    [Fact]
     public void Windows_locks_and_opens_the_key()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -70,18 +51,18 @@ public class ScreenTests
         if (!OperatingSystem.IsWindows()) return;
         using var temp = new Temp();
         var folder = Path.Combine(temp.Path, "large");
-        Drives.Protect(folder);
-        Drives.Protect(folder);
+        FolderRules.Protect(folder);
+        FolderRules.Protect(folder);
         var rules = System.IO.FileSystemAclExtensions.GetAccessControl(new DirectoryInfo(folder));
         Assert.True(rules.AreAccessRulesProtected);
         Assert.Equal(3, rules.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)).Count);
-        Assert.True(Drives.Same(rules, rules));
+        Assert.True(FolderRules.SameRules(rules, rules));
 
         // somebody else may write there: seen and put right
         var everyone = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.WorldSid, null);
         rules.AddAccessRule(new(everyone, System.Security.AccessControl.FileSystemRights.Modify, System.Security.AccessControl.AccessControlType.Allow));
         System.IO.FileSystemAclExtensions.SetAccessControl(new DirectoryInfo(folder), rules);
-        Drives.Protect(folder);
+        FolderRules.Protect(folder);
         rules = System.IO.FileSystemAclExtensions.GetAccessControl(new DirectoryInfo(folder));
         Assert.Equal(3, rules.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)).Count);
     }

@@ -32,3 +32,5 @@
 - **A folder is chosen, not a drive** (the owner, 2026-12-23). In a folder that already holds something the program makes one of its own, because it sets rights on it and deletes it when it is uninstalled.
 - **The browser goes back to the app after Allow** (the owner, 2026-12-23). A page the program did not open by script cannot close itself, so the bare "you can close this window" was a dead end.
 - **Up to 4 connections, and the voices load while the libraries are installed** (2026-12-23). Measured on the owner's PC: one connection to the hub 3 to 53 MB/s, four 66 to 70, eight hardly more.
+- **pip installs with `--no-compile`** (2026-12-23). Compiling all 13,800 Python files of the libraries costs about a minute of processor time (measured) and writes as many files; Python compiles only what it imports, when it does.
+- **The window uses Segoe UI Variable, not Inter Tight** (2026-12-23). The licence would allow a converted file, but base ships only the variable web font, and Avalonia would need one still font per weight; the approved draft was shown without Inter Tight.

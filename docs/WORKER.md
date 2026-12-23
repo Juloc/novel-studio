@@ -15,6 +15,10 @@ The contract with the app is in [PIPELINE.md](PIPELINE.md), "The worker".
 On a Windows PC the speaking program sets the worker up and runs it: one file, one click to connect
 ([PROGRAM.md](PROGRAM.md)). Nothing below is needed for that.
 
+The program gets the models with `fetch.py` (standard library only) before the worker starts: up to 4 connections,
+large files in ranges of 32 MB, small ones side by side. A break goes on where it was (`<file>.part` and
+`<file>.part.map`), and every file is checked by SHA-256 before it gets its name.
+
 ## Set up by hand (for developers)
 
 Needs: Python 3.12, an NVIDIA card with about 9 GB free for the models (less works, slower), 6 GB of free main memory for the first model (4 GB later), about 11 GB of disk

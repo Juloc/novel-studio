@@ -19,6 +19,7 @@ class FakeDoor:
         self.failed = {}
         self.calls = []  # (method, path)
         self.gone = set()  # task ids answered with 410
+        self.now = None  # what GET /now answers; None: an app without it (404)
         self.drop_next = 0  # so many connections are cut without an answer
         self.lock = threading.Lock()
         door = self
@@ -64,6 +65,10 @@ class FakeDoor:
                 if self.command == "POST" and parts == ["state"]:
                     door.states.append(json.loads(body))
                     return self.answer(204)
+                if self.command == "GET" and parts == ["now"] and door.now is not None:
+                    return self.answer(200, door.now)
+                if len(parts) < 2:
+                    return self.answer(404, {"error": "not_found", "message": "no"})
                 task_id = parts[1]
                 if task_id in door.gone:
                     return self.answer(410, {"error": "gone", "message": "no"})

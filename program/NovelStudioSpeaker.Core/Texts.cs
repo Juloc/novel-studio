@@ -12,7 +12,7 @@ public sealed class Texts(bool german)
     public static Texts ForSystem() => new(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de");
 
     public string ConnectHeading => T("Mit Novel Studio verbinden", "Connect to Novel Studio");
-    public string ConnectSentence => T("Dein Browser öffnet sich. Dort klickst du einmal auf „Erlauben“.", "Your browser opens. There you click “Allow” once.");
+    public string ConnectSentence => T("Dieser PC spricht dann deine Hörspiele.", "This PC then speaks your audio plays.");
     public string ConnectButton => T("Verbinden", "Connect");
     public string DeniedSentence => T("Du hast die Verbindung nicht erlaubt. Versuch es noch einmal.", "You did not allow the connection. Try again.");
     public string FailedSentence => T("Das Verbinden hat nicht geklappt. Versuch es noch einmal.", "Connecting did not work. Try again.");
@@ -29,12 +29,30 @@ public sealed class Texts(bool german)
     public string BrowserSentence => T("Klick im Browser auf „Erlauben“. Danach geht es hier von selbst weiter.", "Click “Allow” in your browser. It goes on here by itself.");
     public string CancelButton => T("Abbrechen", "Cancel");
 
-    public string SetupHeading => T("Stimmen werden geladen", "Loading the voices");
-    public string SetupSentence(double fraction, long left) => T(
-        $"{Percent(fraction)} % · noch {Gigabytes(left)} GB. Du kannst das Fenster schließen, es geht im Hintergrund weiter.",
-        $"{Percent(fraction)} % · {Gigabytes(left)} GB to go. You can close the window, it goes on in the background.");
-    public string InstallSentence => T("Wird eingerichtet. Das dauert ein paar Minuten.", "Setting up. This takes a few minutes.");
-    public string CheckSentence => T("Der PC wird geprüft …", "Checking the PC …");
+    public string SetupHeading => T("Wird eingerichtet", "Setting up");
+    public string SetupSentence => T("Nur beim ersten Mal. Du kannst das Fenster schließen.", "Only the first time. You can close the window.");
+    public string SetupPausedSentence => T("Was schon geladen ist, bleibt erhalten.", "What is already loaded is kept.");
+    public string PartLibraries => T("Programmteile laden", "Load the program parts");
+    public string PartInstall => T("Programmteile einbauen", "Install the program parts");
+    public string PartModels => T("Stimmen laden", "Load the voices");
+    public string Overall => T("insgesamt", "overall");
+    public string Tempo => T("Tempo", "speed");
+    public string TimeLeft => T("noch etwa", "about");
+    public string Done => T("fertig", "done");
+    public string Of(long done, long total) => T($"{Gigabytes(done)} von {Gigabytes(total)} GB", $"{Gigabytes(done)} of {Gigabytes(total)} GB");
+    public string Pieces(long done, long total) => T($"{done} von {total}", $"{done} of {total}");
+    public string PieceCount(long total) => T($"{total} Teile", $"{total} parts");
+    public string Gb(long bytes) => $"{Gigabytes(bytes)} GB";
+    public string Speed(long? bytes) => bytes is { } b ? Math.Round(b / 1e6).ToString("0", CultureInfo.InvariantCulture) + " MB/s" : "–";
+    public string Minutes(int? seconds) => seconds is { } s ? T($"{Math.Max(1, (s + 59) / 60)} Min.", $"{Math.Max(1, (s + 59) / 60)} min") : "–";
+    public string Details => T("Details", "Details");
+    public string Less => T("Weniger", "Less");
+    public string Now(SetupProgress p) => p.Now.Length == 0 ? "" : p.Installing
+        ? T($"Gerade: {p.Now} wird eingebaut", $"Now: installing {p.Now}")
+        : T($"Gerade: {p.Now}", $"Now: {p.Now}");
+    public string BackgroundButton => T("Im Hintergrund weiter", "Go on in the background");
+    public string ContinueButton => T("Weiter", "Go on");
+    public string ProgressName(int percent) => T($"Fortschritt {percent} %", $"Progress {percent} %");
 
     public string ReadyHeading => T("Alles bereit", "All set");
     public string ReadySentence => T("Füge in Novel Studio ein Kapitel ein. Gesprochen wird dann hier auf dem PC.", "Add a chapter in Novel Studio. It is then spoken here on this PC.");
@@ -56,13 +74,55 @@ public sealed class Texts(bool german)
     public string GameSentence => T("Ein Spiel oder Film läuft im Vollbild. Danach geht es von selbst weiter.", "A game or film fills the screen. It goes on by itself afterwards.");
     public string GameButton => T("Trotzdem weitermachen", "Go on anyway");
 
-    public string DriveHeading => T("Wohin mit den Stimmen?", "Where should the voices go?");
-    public string DriveSentence => T("Sie brauchen etwa 15 GB.", "They need about 15 GB.");
-    public string DriveName => T("Laufwerk", "Drive");
-    public string DriveButton => T("Weiter", "Continue");
-    public string DriveLabel(string letter, long free) => T($"{letter} · {free >> 30} GB frei", $"{letter} · {free >> 30} GB free");
-    public string DriveGoneHeading => T("Laufwerk fehlt", "Drive missing");
-    public string DriveGoneSentence(string letter) => T($"Das Laufwerk {letter} ist nicht da. Schließ es an und versuch es noch einmal.", $"Drive {letter} is not there. Connect it and try again.");
+    public string FolderHeading => T("Wohin mit den Stimmen?", "Where should the voices go?");
+    public string FolderSentence => T("Sie brauchen etwa 15 GB. Du kannst sie später verschieben.", "They need about 15 GB. You can move them later.");
+    public string FolderTitle => T("Ordner", "Folder");
+    public string ChooseFolderButton => T("Ordner wählen", "Choose folder");
+    public string SetUpButton => T("Einrichten", "Set up");
+    public string FolderPickerTitle => T("Ordner für die Stimmen", "Folder for the voices");
+    public string FolderRoom(string drive, long free) => T(
+        $"Auf {drive} sind {free >> 30} GB frei. Danach bleiben etwa {Math.Max(0, free - FolderRules.FinalBytes) >> 30} GB.",
+        $"{free >> 30} GB are free on {drive}. About {Math.Max(0, free - FolderRules.FinalBytes) >> 30} GB are left afterwards.");
+    public string Refusal(FolderRefusal why, string drive) => why switch
+    {
+        FolderRefusal.TooSmall => T($"Auf {drive} ist zu wenig Platz. Es braucht etwa 25 GB.", $"Not enough room on {drive}. About 25 GB are needed."),
+        FolderRefusal.NotFixed => T("Das geht nur auf einer festen Festplatte in diesem PC, nicht auf einem Netzlaufwerk oder USB-Stick.", "It only works on a drive built into this PC, not on a network drive or a USB stick."),
+        FolderRefusal.SystemFolder => T("In Ordnern von Windows oder von Programmen geht das nicht. Wähl einen anderen.", "That does not work in folders of Windows or of programs. Choose another one."),
+        FolderRefusal.TooLong => T("Der Weg zu diesem Ordner ist zu lang. Wähl einen kürzeren.", "The path to this folder is too long. Choose a shorter one."),
+        FolderRefusal.OtherFiles => T("Dieser Ordner kann nicht benutzt werden: Darin liegt schon etwas anderes.", "This folder cannot be used: something else is in it."),
+        _ => "",
+    };
+    public string DriveGoneHeading => T("Ordner nicht erreichbar", "Folder not reachable");
+    public string DriveGoneSentence(string letter) => T($"Die Stimmen liegen auf {letter}, und das ist gerade nicht da. Schließ das Laufwerk an und versuch es noch einmal.", $"The voices are on {letter}, which is not there right now. Connect the drive and try again.");
+
+    public string TagSpeaking => T("Spricht gerade", "Speaking");
+    public string TagReady => T("Bereit", "Ready");
+    public string TagPaused => T("Pausiert", "Paused");
+    public string TagWaiting => T("Wartet", "Waiting");
+    public string TagOffline => T("Keine Verbindung", "Offline");
+    public string TagProblem => T("Problem", "Problem");
+    public string MinutesLeft(int minutes) => T($"noch etwa {minutes} Min.", $"about {minutes} min left");
+    public string ChapterName(string chapter) => int.TryParse(chapter, out _) ? T($"Kapitel {chapter}", $"Chapter {chapter}") : chapter;
+    public string Sentences(int done, int total) => T($"Satz {done} von {total}", $"Sentence {done} of {total}");
+    public string SentenceCount(int total) => T($"{total} Sätze", $"{total} sentences");
+    public string Next => T("Danach", "Next");
+    public string GamesSwitch => T("Bei Spielen pausieren", "Pause for games");
+    public string GamesHint => T("Auch bei Filmen im Vollbild", "Also for full-screen films");
+    public string Voices => T("Stimmen", "Voices");
+    public string MoveButton => T("Verschieben", "Move");
+    public string OpenAppButton => T("Novel Studio öffnen", "Open Novel Studio");
+    public string MovingHeading => T("Wird verschoben", "Moving");
+    public string MovingSentence => T("Die Stimmen ziehen um. Danach geht es von selbst weiter.", "The voices are moving. It goes on by itself afterwards.");
+    public string MoveFailed => T("Das Verschieben hat nicht geklappt. Die Stimmen sind noch im alten Ordner.", "Moving did not work. The voices are still in the old folder.");
+
+    public string UsedName(int percent) => T($"Auf dem Laufwerk danach belegt: {percent} %", $"Used on the drive afterwards: {percent} %");
+    public string StepName(string step, string value, bool done, bool running) =>
+        $"{step}: {value}, {(done ? Done : running ? T("läuft", "running") : T("noch nicht", "not yet"))}";
+
+    public string YourSite => T("Deine Novel-Studio-Seite", "Your Novel Studio site");
+    public string ChangeButton => T("Ändern", "Change");
+    public string ConnectHint => T("Dein Browser öffnet sich. Dort klickst du auf „Erlauben“ und bist wieder in Novel Studio. Es bleibt keine leere Seite offen.", "Your browser opens. There you click “Allow” and are back in Novel Studio. No empty page stays open.");
+    public string WindowTitle => T("Novel Studio Sprechprogramm", "Novel Studio Speaker");
 
     public string RetryButton => T("Erneut versuchen", "Try again");
 
@@ -84,8 +144,8 @@ public sealed class Texts(bool german)
     public string UninstallQuestion => T("Das Sprechprogramm und alles, was es geladen hat, wird entfernt. Fortfahren?", "The speaking program and everything it loaded will be removed. Continue?");
     public string UninstallDone => T("Das Sprechprogramm ist entfernt.", "The speaking program has been removed.");
 
-    public string PageConnected => T("Verbunden. Du kannst dieses Fenster schließen.", "Connected. You can close this window.");
-    public string PageDenied => T("Nicht verbunden. Du kannst dieses Fenster schließen.", "Not connected. You can close this window.");
+    public string PageFailedHeading => T("Nicht verbunden", "Not connected");
+    public string PageBack => T("Zurück zu Novel Studio", "Back to Novel Studio");
     public string PageFailed => T("Das Verbinden hat nicht geklappt. Starte es im Sprechprogramm noch einmal.", "Connecting did not work. Start it again in the speaking program.");
     public string PageNotHere => T("Hier gibt es nichts.", "Nothing here.");
 

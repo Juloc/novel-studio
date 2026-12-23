@@ -8,7 +8,13 @@ public sealed record Services(IProtector Protector, IMachine Machine, IProcesses
 {
     /// <summary>Makes the folder of the large part ready (on a drive: only this user may change it).</summary>
     public Action<string> PrepareFolder { get; init; } = folder => Directory.CreateDirectory(folder);
-    public Func<string, string, string> LargeFolder { get; init; } = Drives.LargeFolder;
+    /// <summary>The folders that may be chosen.</summary>
+    public required FolderRules Folders { get; init; }
+    /// <summary>The folder offered first.</summary>
+    public Func<string?> Suggest { get; init; } = () => null;
+    public Func<bool> AutostartOn { get; init; } = () => false;
+    /// <summary>How often the window asks what is spoken.</summary>
+    public TimeSpan NowEvery { get; init; } = TimeSpan.FromSeconds(10);
     /// <summary>How often the screen is looked at.</summary>
     public TimeSpan ScreenEvery { get; init; } = TimeSpan.FromSeconds(5);
     public TimeProvider Clock { get; init; } = TimeProvider.System;
@@ -33,14 +39,20 @@ public sealed class Controller
     private CancellationTokenSource _run = new();
     private Task _task = Task.CompletedTask;
     private AppClient? _client;
-    private double? _setupFraction;
-    private volatile bool _speaking;
+    private SetupProgress? _setup;
+    private readonly SetupMeter _meter;
+    private volatile bool _speaking, _visible;
+    private NowState? _now;
+    private (string Chapter, DateTimeOffset At, int Done)? _pace;
+    private long? _bytes;
+    private string _notice = "";
     private readonly GameGate _gate;
 
     public Controller(Folders folders, Services services, Texts texts, Log log, string computer, string version, string ownFile)
     {
         (_base, _services, _texts, _log, _computer, _version, _ownFile) = (folders, services, texts, log, computer, version, ownFile);
         _gate = new GameGate(services.Clock);
+        _meter = new SetupMeter(services.Clock);
         _keys = new KeyStore(folders.KeyFile, services.Protector);
         Settings = Settings.Load(folders.SettingsFile);
         Current = View.Of(texts, ViewKind.Starting);
@@ -48,7 +60,9 @@ public sealed class Controller
 
     public Settings Settings { get; }
     /// <summary>The folders, the large part where it was chosen.</summary>
-    public Folders Folders => Settings.Large is { } large ? _base with { Large = large } : _base;
+    public Folders Folders => Settings.Large is { } large ? _base with { Large = large, Trusted = Settings.MadeFolder is null } : _base;
+    /// <summary>Whether the window is looked at: only then it is asked what is spoken.</summary>
+    public bool Visible { set => _visible = value; }
     public View Current { get; private set; }
     public bool Connected => _keys.Read() is not null;
     /// <summary>Told after every change, on any thread.</summary>
@@ -78,52 +92,150 @@ public sealed class Controller
         Save();
     }
 
+    /// <summary>Ends a move of the voices that was broken off.</summary>
+    public void RecoverMove()
+    {
+        try { FolderMove.Recover(Settings, Folders.SettingsFile); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _log.Write($"a move could not be ended: {e.GetType().Name}: {e.Message}"); }
+    }
+
     public void Start()
     {
+        RecoverMove();
         if (Settings.Address is null) Show(View.Of(_texts, ViewKind.Address));
-        else if (_keys.Read() is not { } key) Show(View.Of(_texts, ViewKind.Start));
-        else if (Settings.Paused) Begin(ct => UpdatesAsync(key, ct), View.Of(_texts, ViewKind.Paused));
-        else if (Settings.Large is null) ChooseDrive(key);
+        else if (_keys.Read() is not { } key) Show(StartView());
+        else if (Settings.Paused) ShowPaused(key);
+        else if (Settings.Large is null) ChooseFolder(key);
         else if (DriveGone()) Begin(ct => UpdatesAsync(key, ct), View.DriveGone(_texts, DriveName(Settings.Large)));
         else Work(key);
     }
+
+    private View StartView(string? sentence = null) => View.Of(_texts, ViewKind.Start, sentence) with { Address = Settings.Address };
 
     private static string DriveName(string folder) => (Path.GetPathRoot(folder) ?? folder).TrimEnd('\\', '/');
 
     private bool DriveGone() => !Directory.Exists(Path.GetPathRoot(Settings.Large)) || (Settings.SetUp && !Directory.Exists(Settings.Large));
 
-    private void ChooseDrive(string key)
+    private View FolderView(FolderPlan? plan) => View.Of(_texts, ViewKind.Folder) with { Plan = plan };
+
+    private void ChooseFolder(string key) =>
+        Begin(ct => UpdatesAsync(key, ct), FolderView(_services.Suggest() is { } folder ? _services.Folders.Plan(folder) : null));
+
+    /// <summary>A folder from the folder dialog: on the folder screen it is shown with its room, later it is where the voices move to.</summary>
+    public void PickFolder(string folder)
     {
-        var (items, chosen) = Drives.Offer(_texts, _services.Machine.Drives());
-        Begin(ct => UpdatesAsync(key, ct), View.Of(_texts, ViewKind.Drive) with { Drives = items, Chosen = chosen });
+        if (Current.Kind == ViewKind.Folder) Show(FolderView(_services.Folders.Plan(folder)));
+        else if (Current.Work is not null) Move(folder);
     }
 
-    /// <summary>The one button.</summary>
+    // paused: what the setup has stays on the screen, or the working view
+    private void ShowPaused(string key)
+    {
+        Begin(async ct =>
+        {
+            if (Settings.Large is not null && !DriveGone())
+            {
+                try
+                {
+                    var workerFolder = _services.WorkerFolder ?? WorkerFiles.Write(Folders, _version);
+                    var setup = NewSetup(workerFolder);
+                    if (!setup.Done) Show(View.Of(_texts, ViewKind.Paused, _texts.SetupPausedSentence) with { Setup = _setup ?? setup.Snapshot() });
+                    else Show(Working(ViewKind.Paused));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { _log.Write($"paused: {e.GetType().Name}"); }
+            }
+            await UpdatesAsync(key, ct);
+        }, View.Of(_texts, ViewKind.Paused));
+    }
+
+    /// <summary>The main button.</summary>
     public void Press(string? typed = null)
     {
         switch (Current.Action)
         {
             case ViewAction.SubmitAddress:
-                if (Address.Parse(typed) is not { } address) { Show(View.Of(_texts, ViewKind.Address, sentence: _texts.AddressWrong)); break; }
-                Settings.Address = address;
-                Save();
+                if (Address.Parse(typed) is not { } address) { Show(View.Of(_texts, ViewKind.Address, _texts.AddressWrong) with { Address = typed }); break; }
+                UseAddress(address);
                 Start();
                 break;
             case ViewAction.Connect: Connect(); break;
-            case ViewAction.Cancel: Cancel(); Show(View.Of(_texts, ViewKind.Start)); break;
+            case ViewAction.Cancel: Cancel(); Show(StartView()); break;
             case ViewAction.Pause: Pause(); break;
             case ViewAction.Resume:
             case ViewAction.Retry: Resume(); break;
             case ViewAction.GoOnAnyway: _gate.GoOnAnyway(); break;
-            case ViewAction.ChooseDrive:
-                if (Current.Drives?.Any(d => d.Selectable && d.Root == typed) != true) break;       // nothing with enough room
-                Settings.Large = _services.LargeFolder(_base.Data, typed!);
-                Settings.SetUp = false;
+            case ViewAction.UseFolder:
+                if (Current.Plan is not { Ok: true } plan) break;
+                plan = _services.Folders.Plan(plan.Path);       // it may have changed since
+                if (!plan.Ok) { Show(FolderView(plan)); break; }
+                (Settings.Large, Settings.MadeFolder, Settings.SetUp) = (plan.Path, plan.Made, false);
                 Save();
+                _meter.Reset();
+                _setup = null;
                 Start();
                 break;
-            case ViewAction.Open: if (Settings.Address is { } open) _services.OpenBrowser(open); break;
+            case ViewAction.Open: OpenApp(); break;
         }
+    }
+
+    public void OpenApp()
+    {
+        if (Settings.Address is { } open) _services.OpenBrowser(open);
+    }
+
+    /// <summary>Back to the field, before connecting.</summary>
+    public void ChangeAddress()
+    {
+        if (Current.Kind == ViewKind.Start) Show(View.Of(_texts, ViewKind.Address) with { Address = Settings.Address });
+    }
+
+    public void SetGamesFirst(bool on)
+    {
+        Settings.GamesFirst = on;
+        Save();
+        Refresh();
+    }
+
+    public void SetAutostart(bool on)
+    {
+        _services.Autostart(on);
+        Refresh();
+    }
+
+    private void Move(string chosen)
+    {
+        if (_keys.Read() is not { } key || Settings.Large is not { } from) return;
+        var same = FolderMove.SameDrive(from, chosen);
+        var plan = _services.Folders.Plan(chosen, same ? 0 : FolderMove.Size(from) + 1_000_000_000, from);
+        if (!plan.Ok)
+        {
+            _notice = _texts.Refusal(plan.Refusal, DriveName(plan.Path));
+            Refresh();
+            return;
+        }
+        if (string.Equals(Path.GetFullPath(plan.Path), Path.GetFullPath(from), StringComparison.OrdinalIgnoreCase)) return;
+        _notice = "";
+        Begin(async ct =>
+        {
+            try
+            {
+                FolderRules.Claim(plan.Path, false, plan.Made, _services.PrepareFolder);
+                var percent = -1;
+                await Task.Run(() => FolderMove.RunAsync(Settings, Folders.SettingsFile, from, plan.Path, plan.Made, FolderMove.SameDrive(from, plan.Path), (done, total) =>
+                {
+                    var now = total > 0 ? (int)(100 * done / total) : 0;
+                    if (now != percent) Show(View.Of(_texts, ViewKind.Moving) with { Fraction = (percent = now) / 100.0 });
+                }, ct), ct);
+                _log.Write("the voices moved");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                _log.Write($"move: {e.GetType().Name}: {e.Message}");
+                _notice = _texts.MoveFailed;
+            }
+            _bytes = null;
+            if (!ct.IsCancellationRequested) Start();
+        }, View.Of(_texts, ViewKind.Moving));
     }
 
     public void Connect()
@@ -142,7 +254,7 @@ public sealed class Controller
             if (result != ConnectResult.Connected)
             {
                 _log.Write($"connect: {result}");
-                Show(View.Of(_texts, ViewKind.Start, sentence: result switch { ConnectResult.Denied => _texts.DeniedSentence, ConnectResult.TimedOut => _texts.TimedOutSentence, _ => _texts.FailedSentence }));
+                Show(StartView(result switch { ConnectResult.Denied => _texts.DeniedSentence, ConnectResult.TimedOut => _texts.TimedOutSentence, _ => _texts.FailedSentence }));
                 return;
             }
             _keys.Write(key!);
@@ -165,7 +277,7 @@ public sealed class Controller
         if (_keys.Read() is not { } key) return;
         Settings.Paused = true;
         Save();
-        Begin(ct => UpdatesAsync(key, ct), View.Of(_texts, ViewKind.Paused, _setupFraction));
+        ShowPaused(key);
     }
 
     /// <summary>Takes the key back at the app and forgets it.</summary>
@@ -176,9 +288,11 @@ public sealed class Controller
         _keys.Forget();
         if (Settings.Large is not null && DriveGone())
         {
-            Settings.Large = null;       // the drive is not there: the next connect asks for one again
+            Settings.Large = null;       // the drive is not there: the next connect asks for a folder again
             Save();
         }
+        _meter.Reset();
+        _setup = null;
         if (key is not null && Settings.Address is { } address)
         {
             try
@@ -188,7 +302,7 @@ public sealed class Controller
             }
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { _log.Write("disconnect: the app could not be told"); }
         }
-        Show(View.Of(_texts, ViewKind.Start));
+        Show(StartView());
     }
 
     /// <summary>Ends what runs (the worker with it) and waits for it.</summary>
@@ -248,7 +362,37 @@ public sealed class Controller
     {
         _log.Write("the app does not accept the key any more");
         _keys.Forget();
-        Show(View.Of(_texts, ViewKind.Start, sentence: _texts.RefusedSentence));
+        Show(StartView(_texts.RefusedSentence));
+    }
+
+    private Setup NewSetup(string workerFolder) =>
+        new(Folders, workerFolder, _services.Machine, _services.Processes, _services.Downloader, _services.Sources, _log, _meter, _services.Clock);
+
+    private Work MakeWork()
+    {
+        var current = _now?.Current;
+        Speaking? chapter = null;
+        if (current is not null)
+        {
+            var id = current.Novel + "\n" + current.Chapter;
+            var now = _services.Clock.GetUtcNow();
+            if (_pace is not { } pace || pace.Chapter != id || current.Done < pace.Done) _pace = pace = (id, now, current.Done);
+            // the pace of this chapter gives the time left, once a few sentences went by
+            var seconds = (now - pace.At).TotalSeconds;
+            var minutes = current.Done > pace.Done && seconds > 0
+                ? (int?)Math.Max(1, (int)Math.Ceiling((current.Total - current.Done) * seconds / (current.Done - pace.Done) / 60)) : null;
+            chapter = new Speaking(current.Novel, current.Chapter, current.Done, current.Total, minutes);
+        }
+        return new Work(chapter, _now?.Next ?? [], Folders.Large, _bytes, Settings.GamesFirst, _services.AutostartOn(), _notice);
+    }
+
+    private View Working(ViewKind kind) => View.Of(_texts, kind) with { Work = MakeWork() };
+
+    private void Refresh()
+    {
+        View view;
+        lock (_lock) view = Current;
+        if (view.Work is not null) Show(view with { Work = MakeWork() });
     }
 
     private void Work(string key)
@@ -260,9 +404,9 @@ public sealed class Controller
             using var all = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var client = Client(address);
             var reporter = new Reporter(_services.Clock);
-            // whichever of the three ends with an exception ends the others
-            Task[] tasks = [SpeakAsync(key, client, reporter, all.Token), ReportAsync(key, client, reporter, all.Token), UpdatesAsync(key, all.Token)];
-            try { await await Task.WhenAny(tasks[0], tasks[1]); }
+            // whichever of them ends with an exception ends the others
+            Task[] tasks = [SpeakAsync(key, client, reporter, all.Token), ReportAsync(key, client, reporter, all.Token), UpdatesAsync(key, all.Token), NowAsync(key, client, all.Token)];
+            try { await await Task.WhenAny(tasks[0], tasks[1], tasks[3]); }
             finally
             {
                 all.Cancel();
@@ -272,26 +416,50 @@ public sealed class Controller
         }, View.Of(_texts, ViewKind.Starting));
     }
 
+    // what is spoken, only while somebody looks and something is spoken; a title is shown, never written down
+    private async Task NowAsync(string key, AppClient client, CancellationToken ct)
+    {
+        var asked = DateTimeOffset.MinValue;
+        while (true)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(1000, _services.NowEvery.TotalMilliseconds)), ct);
+            if (!_visible || !_speaking)
+            {
+                asked = DateTimeOffset.MinValue;
+                continue;
+            }
+            if (_services.Clock.GetUtcNow() - asked < _services.NowEvery) continue;
+            asked = _services.Clock.GetUtcNow();
+            try
+            {
+                _now = await client.NowAsync(key, ct);
+                Refresh();
+            }
+            catch (HttpRequestException) { /* the next round asks again */ }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        }
+    }
+
     private async Task SpeakAsync(string key, AppClient client, Reporter reporter, CancellationToken ct)
     {
         try
         {
-            _services.PrepareFolder(Folders.Large);
+            FolderRules.Claim(Folders.Large, Folders.Trusted, Settings.MadeFolder ?? false, _services.PrepareFolder);
             var workerFolder = _services.WorkerFolder ?? WorkerFiles.Write(Folders, _version);
-            var setup = new Setup(Folders, workerFolder, _services.Machine, _services.Processes, _services.Downloader, _services.Sources, _log);
+            var setup = NewSetup(workerFolder);
             if (!setup.Done)
             {
                 reporter.Set(new Report("setup"));
-                Show(View.Of(_texts, ViewKind.Setup));
+                Show(View.Of(_texts, ViewKind.Setup) with { Setup = _setup });
                 await setup.RunAsync(p =>
                 {
-                    _setupFraction = (double)p.AllDone / p.AllTotal;
-                    reporter.Set(new Report("setup", p.Step, p.Done, p.Total));
-                    Show(View.Of(_texts, ViewKind.Setup, _setupFraction, p.Installing ? _texts.InstallSentence : _texts.SetupSentence(_setupFraction.Value, p.AllTotal - p.AllDone)));
+                    _setup = p;
+                    reporter.Set(new Report("setup", p.Step, p.Done, p.Total, Setup: p));
+                    Show(View.Of(_texts, ViewKind.Setup) with { Setup = p });
                 }, ct);
             }
             setup.WritePaths();
-            _setupFraction = null;
+            _setup = null;
             if (!Settings.SetUp)
             {
                 Settings.SetUp = true;
@@ -304,6 +472,7 @@ public sealed class Controller
                 Save();
             }
             reporter.Set(null);
+            _bytes = await Task.Run(() => FolderMove.Size(Folders.Large), ct);
             await RunBesideGamesAsync(Worker(setup, workerFolder, key, address: client.Origin), reporter, ct);
         }
         catch (Exception e) when (e is UnauthorizedAccessException or IOException)
@@ -327,10 +496,10 @@ public sealed class Controller
     {
         while (true)
         {
-            while (_gate.Update(_services.Screen.Busy()))
+            while (GameFirst())
             {
                 reporter.Set(new Report("waiting"));
-                Show(View.Of(_texts, ViewKind.Game));
+                Show(Working(ViewKind.Game));
                 await Task.Delay(_services.ScreenEvery, ct);
             }
             reporter.Set(null);
@@ -339,13 +508,15 @@ public sealed class Controller
             var run = new Runner(_services.Processes, _log, _services.Clock, _services.Wait).RunAsync(worker, said =>
             {
                 if (game.IsCancellationRequested) return;
-                Show(View.Of(_texts, said switch { "working" => ViewKind.Speaking, "waiting" => ViewKind.Waiting, "offline" => ViewKind.Offline, _ => ViewKind.Ready }));
+                var kind = said switch { "working" => ViewKind.Speaking, "waiting" => ViewKind.Waiting, "offline" => ViewKind.Offline, _ => ViewKind.Ready };
+                if (kind != ViewKind.Speaking) (_now, _pace) = (null, null);
+                Show(Working(kind));
             }, game.Token);
             while (!run.IsCompleted)
             {
                 await Task.WhenAny(run, Task.Delay(_services.ScreenEvery, ct));
                 ct.ThrowIfCancellationRequested();
-                if (_gate.Update(_services.Screen.Busy()))
+                if (GameFirst())
                 {
                     _log.Write("something fills the screen: the worker is ended, its task is given out again");
                     await game.CancelAsync();
@@ -360,6 +531,9 @@ public sealed class Controller
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { /* for the screen: again when it is free */ }
         }
     }
+
+    // with the switch off no game stops anything
+    private bool GameFirst() => _gate.Update(_services.Screen.Busy()) && Settings.GamesFirst;
 
     /// <summary>The worker as the contract starts it; the key only in its environment.</summary>
     private Command Worker(Setup setup, string workerFolder, string key, string address)
@@ -386,7 +560,7 @@ public sealed class Controller
         {
             if (reporter.Due() is { } r)
             {
-                try { await client.StateAsync(key, WorkerName(_computer), _version, r.Phase, r.Step, r.Done, r.Total, r.Code, ct); }
+                try { await client.StateAsync(key, WorkerName(_computer), _version, r.Phase, r.Step, r.Done, r.Total, r.Code, ct, r.Setup); }
                 catch (HttpRequestException) { /* the next round says it again */ }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
             }

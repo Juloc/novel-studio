@@ -11,6 +11,11 @@ public sealed class RefusedException : Exception;
 
 public sealed record ProgramOffer(string Version, string Sha256, long Size);
 
+/// <summary>A chapter of <c>GET /now</c>: <see cref="Done"/> and <see cref="Total"/> count sentences.</summary>
+public sealed record NowChapter(string Novel, string Chapter, int Done, int Total);
+
+public sealed record NowState(NowChapter? Current, IReadOnlyList<NowChapter> Next);
+
 /// <summary>What the program says to its app. No redirect is ever followed: it would carry the key or the code somewhere else.</summary>
 public sealed class AppClient : IDisposable
 {
@@ -56,14 +61,38 @@ public sealed class AppClient : IDisposable
     }
 
     /// <summary>What the program does now. An app that does not know the path or a value says so and that is all.</summary>
-    public async Task StateAsync(string key, string name, string version, string phase, string? step = null, long? done = null, long? total = null, string? code = null, CancellationToken ct = default)
+    public async Task StateAsync(string key, string name, string version, string phase, string? step = null, long? done = null, long? total = null, string? code = null, CancellationToken ct = default, SetupProgress? setup = null)
     {
         var body = new JsonObject { ["name"] = name, ["version"] = version, ["phase"] = phase };
         if (step is not null) body["step"] = step;
         if (done is not null) body["done"] = done;
         if (total is not null) body["total"] = total;
         if (code is not null) body["code"] = code;
+        if (setup is not null)
+        {
+            static JsonObject Of(Amount a) => new() { ["done"] = Math.Clamp(a.Done, 0, a.Total), ["total"] = a.Total };
+            body["parts"] = new JsonObject { ["libraries"] = Of(setup.Parts.Libraries), ["install"] = Of(setup.Parts.Install), ["models"] = Of(setup.Parts.Models) };
+            body["percent"] = setup.Percent;
+            if (setup.Speed is not null) body["speed"] = setup.Speed;
+            if (setup.Left is not null) body["left"] = setup.Left;
+        }
         (await SendAsync(HttpMethod.Post, "/api/worker/v1/state", key, body, ct)).Dispose();
+    }
+
+    /// <summary>What is spoken, for the window; null when the app does not know the path (an older one) or answers something else.</summary>
+    public async Task<NowState?> NowAsync(string key, CancellationToken ct)
+    {
+        using var response = await SendAsync(HttpMethod.Get, "/api/worker/v1/now", key, null, ct);
+        if (response.StatusCode != HttpStatusCode.OK) return null;
+        try
+        {
+            if (JsonNode.Parse(await response.Content.ReadAsStringAsync(ct)) is not JsonObject node) return null;
+            static NowChapter? Read(JsonNode? c) => c is JsonObject o
+                ? new(Cut(o["novel"]), Cut(o["chapter"]), o["done"]?.GetValue<int>() ?? 0, o["total"]?.GetValue<int>() ?? 0) : null;
+            static string Cut(JsonNode? n) => n?.ToString() is { } t ? (t.Length > 120 ? t[..120] : t) : "";
+            return new NowState(Read(node["current"]), (node["next"] as JsonArray)?.Select(Read).OfType<NowChapter>().Take(3).ToList() ?? []);
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { return null; }
     }
 
     /// <summary>The program the app carries, or null when it has none.</summary>

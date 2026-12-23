@@ -11,6 +11,8 @@ namespace NovelStudio.Speaker;
 public sealed record Folders(string Data, string Install)
 {
     private readonly string? _large;
+    /// <summary>The large folder was chosen by an older version: it is used and cleared as ours.</summary>
+    public bool Trusted { get; init; }
     public string Large { get => _large ?? Data; init => _large = value; }
     public string Python => Path.Combine(Large, "python");
     public string Models => Path.Combine(Large, "models");
@@ -24,12 +26,13 @@ public sealed record Folders(string Data, string Install)
     /// <summary>Removes what the program made and nothing else: a folder that still holds something of somebody else stays.</summary>
     public void RemoveData()
     {
-        foreach (var folder in new[] { Python, Models, Cache, Logs, Worker })
+        var data = string.Equals(Large, Data, StringComparison.OrdinalIgnoreCase);
+        if (!data && (Trusted || FolderRules.IsOurs(Large))) FolderRules.Remove(Large);
+        foreach (var folder in (data ? new[] { Python, Models, Cache, Logs, Worker } : [Logs, Worker]))
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
-        foreach (var file in new[] { SettingsFile, KeyFile, Path.Combine(Data, "update.exe") }.Where(File.Exists))
+        foreach (var file in new[] { SettingsFile, KeyFile, Path.Combine(Data, "update.exe"), Path.Combine(Data, FolderRules.MarkerName) }.Where(File.Exists))
             File.Delete(file);
-        foreach (var folder in new[] { Large, Data })
-            if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
+        if (Directory.Exists(Data) && !Directory.EnumerateFileSystemEntries(Data).Any()) Directory.Delete(Data);
     }
 }
 
@@ -40,8 +43,15 @@ public sealed class Settings
     public bool Paused { get; set; }
     /// <summary>Start with Windows was switched on once, after the first setup; from then on it is the person's choice.</summary>
     public bool AutostartSet { get; set; }
-    /// <summary>The folder of the large part, on the chosen drive; null until it is chosen.</summary>
+    /// <summary>The folder of the large part; null until it is chosen.</summary>
     public string? Large { get; set; }
+    /// <summary>The program made that folder; null for the folder an older version chose.</summary>
+    public bool? MadeFolder { get; set; }
+    public bool GamesFirst { get; set; } = true;
+    /// <summary>A move of the large part that is under way (see <see cref="FolderMove"/>).</summary>
+    public string? MoveFrom { get; set; }
+    public string? MoveTo { get; set; }
+    public bool MoveDone { get; set; }
     /// <summary>The setup was finished there once: from then on a folder that is gone is a missing drive, not a new PC.</summary>
     public bool SetUp { get; set; }
 

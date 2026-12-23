@@ -193,7 +193,7 @@ class Tasks(LoopCase):
         runner = self.runner()
         runner.card.room = False
         self.assertFalse(runner.one())
-        self.assertEqual(self.fake.calls, [])
+        self.assertFalse([path for _, path in self.fake.calls if path.endswith("/take")])
 
 
 if __name__ == "__main__":

@@ -39,6 +39,17 @@ public class ConnectTests : IDisposable
 
     private Task<HttpResponseMessage> BackAsync(Opened o, string query) => _browser.GetAsync($"{o.Query["return"]}?{query}");
 
+    // inline style and no script, a way back to the app
+    private async Task OurPageAsync(HttpResponseMessage page)
+    {
+        var html = await page.Content.ReadAsStringAsync();
+        Assert.Contains("<style>", html);
+        Assert.DoesNotContain("<script", html);
+        Assert.Contains("prefers-color-scheme:dark", html);
+        Assert.Contains($"href=\"{_app.Url}/settings/worker\"", html);
+        Assert.Contains("default-src 'none'", page.Content.Headers.TryGetValues("Content-Security-Policy", out var p) ? p.First() : page.Headers.GetValues("Content-Security-Policy").First());
+    }
+
     private string Good(Opened o) => $"code=thecode123456789012345&state={o.Query["state"]}&iss={Uri.EscapeDataString(_app.Url)}";
 
     [Fact]
@@ -56,7 +67,8 @@ public class ConnectTests : IDisposable
         Assert.DoesNotContain("newKey", o.Url.Query);
 
         var page = await BackAsync(o, Good(o));
-        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal(HttpStatusCode.SeeOther, page.StatusCode);
+        Assert.Equal(_app.Url + "/settings/worker", page.Headers.Location!.OriginalString);
         var (result, key) = await o.Flow;
         Assert.Equal((ConnectResult.Connected, "cak_secretsecretsecretsecret"), (result, key));
 
@@ -76,7 +88,10 @@ public class ConnectTests : IDisposable
     {
         var o = await OpenAsync();
         var iss = Uri.EscapeDataString(_app.Url);
-        Assert.Equal(HttpStatusCode.BadRequest, (await BackAsync(o, $"code=x&state=wrongwrongwrongwrongwrong&iss={iss}")).StatusCode);
+        var refused = await BackAsync(o, $"code=x&state=wrongwrongwrongwrongwrong&iss={iss}");
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Null(refused.Headers.Location);
+        await OurPageAsync(refused);
         Assert.Equal(HttpStatusCode.BadRequest, (await BackAsync(o, $"code=x&state={o.Query["state"]}&iss=https%3A%2F%2Fother.example.com")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await BackAsync(o, $"code=x&state={o.Query["state"]}")).StatusCode);
         // a parameter twice is no answer
@@ -103,7 +118,11 @@ public class ConnectTests : IDisposable
     public async Task Access_denied_ends_it_without_a_key()
     {
         var o = await OpenAsync();
-        await BackAsync(o, $"error=access_denied&state={o.Query["state"]}&iss={Uri.EscapeDataString(_app.Url)}");
+        // nothing of the request ends up in the address the browser goes to
+        var page = await BackAsync(o, $"error=access_denied&state={o.Query["state"]}&iss={Uri.EscapeDataString(_app.Url)}&return=https%3A%2F%2Fevil.example.com&location=x%0d%0aSet-Cookie:%20a");
+        Assert.Equal(HttpStatusCode.SeeOther, page.StatusCode);
+        Assert.Equal(_app.Url + "/settings/worker", page.Headers.Location!.OriginalString);
+        Assert.False(page.Headers.Contains("Set-Cookie"));
         Assert.Equal((ConnectResult.Denied, null), await o.Flow);
         Assert.Empty(_app.Asked);
     }
@@ -113,7 +132,10 @@ public class ConnectTests : IDisposable
     {
         _exchange = _ => new Answer(307, Location: _app.Url + "/elsewhere");
         var o = await OpenAsync();
-        await BackAsync(o, Good(o));
+        var page = await BackAsync(o, Good(o));
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Null(page.Headers.Location);
+        await OurPageAsync(page);
         Assert.Equal(ConnectResult.Failed, (await o.Flow).Result);
         Assert.Equal("/api/connect/token", Assert.Single(_app.Asked).Path);
     }

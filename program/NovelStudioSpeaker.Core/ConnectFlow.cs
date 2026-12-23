@@ -64,16 +64,16 @@ public sealed class ConnectFlow(AppClient app, Texts texts, Log log)
             {
                 using var client = await listener.AcceptTcpClientAsync(patience.Token);
                 var (query, stream) = await ReadAsync(client, port, patience.Token);
-                if (query is null) { await AnswerAsync(stream, 404, texts.PageNotHere, patience.Token); continue; }
+                if (query is null) { await PageAsync(stream, 404, "Novel Studio", texts.PageNotHere, patience.Token); continue; }
                 if (query.GetValueOrDefault("state") != state || query.GetValueOrDefault("iss") != app.Origin)
                 {
                     log.Write("an answer with a wrong state or from a wrong app was refused");
-                    await AnswerAsync(stream, 400, texts.PageNotHere, patience.Token);
+                    await PageAsync(stream, 400, "Novel Studio", texts.PageNotHere, patience.Token);
                     continue;
                 }
                 if (query.ContainsKey("error"))
                 {
-                    await AnswerAsync(stream, 200, texts.PageDenied, patience.Token);
+                    await BackToAppAsync(stream, patience.Token);
                     return (ConnectResult.Denied, null);
                 }
                 string? key = null;
@@ -82,7 +82,8 @@ public sealed class ConnectFlow(AppClient app, Texts texts, Log log)
                     log.Secret(code);
                     key = await app.ExchangeAsync(code, verifier, returnTo, patience.Token);
                 }
-                await AnswerAsync(stream, 200, key is null ? texts.PageFailed : texts.PageConnected, patience.Token);
+                if (key is null) await PageAsync(stream, 200, texts.PageFailedHeading, texts.PageFailed, patience.Token);
+                else await BackToAppAsync(stream, patience.Token);
                 if (key is not null) log.Secret(key);
                 return (key is null ? ConnectResult.Failed : ConnectResult.Connected, key);
             }
@@ -129,10 +130,32 @@ public sealed class ConnectFlow(AppClient app, Texts texts, Log log)
         return (query, stream);
     }
 
-    private static async Task AnswerAsync(NetworkStream stream, int status, string sentence, CancellationToken ct)
+    // the browser goes on to the app's own page: the address comes from what the program knows, never from the request
+    private Task BackToAppAsync(NetworkStream stream, CancellationToken ct) =>
+        SendAsync(stream, "303 See Other", $"Location: {app.Origin}/settings/worker\r\n", "", ct);
+
+    // a page of our own, in the look of the window: inline style, no script, nothing from outside
+    private Task PageAsync(NetworkStream stream, int status, string heading, string sentence, CancellationToken ct)
     {
-        var page = Encoding.UTF8.GetBytes($"<!DOCTYPE html><meta charset=\"utf-8\"><title>Novel Studio</title><meta name=\"color-scheme\" content=\"light dark\"><body style=\"font:16px system-ui;text-align:center;margin:20vh 2rem\"><p>{WebUtility.HtmlEncode(sentence)}</p>");
-        var head = Encoding.ASCII.GetBytes($"HTTP/1.1 {status} {(status == 200 ? "OK" : "Error")}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {page.Length}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n");
+        static string H(string text) => WebUtility.HtmlEncode(text);
+        var page = $$$"""
+            <!DOCTYPE html><html lang="{{{(texts.German ? "de" : "en")}}}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Novel Studio</title>
+            <style>
+            body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;box-sizing:border-box;font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;background:#f6e5d1;color:#1a0f03}
+            main{box-sizing:border-box;width:min(420px,100%);padding:26px 24px;border-radius:24px;background:#fff;box-shadow:0 14px 30px -18px #7d47006b,0 2px 6px -3px #7d47002e;display:grid;gap:14px;justify-items:center;text-align:center}
+            h1{margin:0;font-size:23px;letter-spacing:-.02em}p{margin:0;color:#564430}
+            a{display:inline-flex;align-items:center;min-height:42px;padding:0 20px;border-radius:99px;background:#e0a458;color:#000;font-weight:600;text-decoration:none;box-shadow:inset 0 1px 0 #ffffff38,inset 0 -1.5px 0 #c2883a,0 8px 18px -9px #bf8537b2}
+            a:focus-visible{outline:2px solid #895200;outline-offset:2px}
+            @media(prefers-color-scheme:dark){body{background:#070503;color:#f9f4ef}main{background:#17120b;box-shadow:0 0 0 1px #ffffff12,0 4px 0 #0000008c}p{color:#d7c8b6}a:focus-visible{outline-color:#f4b76b}}
+            </style><main><h1>{{{H(heading)}}}</h1><p>{{{H(sentence)}}}</p><a href="{{{H(app.Origin)}}}/settings/worker">{{{H(texts.PageBack)}}}</a></main>
+            """;
+        return SendAsync(stream, $"{status} {(status == 200 ? "OK" : "Error")}", "Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\n", page, ct);
+    }
+
+    private static async Task SendAsync(NetworkStream stream, string status, string headers, string body, CancellationToken ct)
+    {
+        var page = Encoding.UTF8.GetBytes(body);
+        var head = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\n{headers}Content-Length: {page.Length}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n");
         try
         {
             await stream.WriteAsync(head, ct);

@@ -56,17 +56,31 @@ public class SetupTests : IDisposable
         return folder;
     }
 
+    private Func<Command, Action<string>, CancellationToken, Task<int>>? _run;
+
     private Setup Make(string workers, string? pythonHash = null)
     {
-        var processes = new FakeProcesses((command, line, _) =>
+        var processes = new FakeProcesses((command, line, ct) =>
         {
-            if (command.Arguments.Contains("pip")) { _pip++; return Task.FromResult(0); }
+            if (_run is not null) return _run(command, line, ct);
+            if (command.Arguments.Contains("pip")) { _pip++; Install(command.Arguments[^1]); return Task.FromResult(0); }
             _fetch++;
-            line("{\"done\": 5, \"total\": 10}");
-            line("{\"done\": 10, \"total\": 10}");
+            line("{\"done\": 5, \"total\": 10, \"loaded\": 5}");
+            line("{\"done\": 10, \"total\": 10, \"loaded\": 10}");
             return Task.FromResult(0);
         });
         return new Setup(_temp.Folders, workers, _machine, processes, new Downloader(_http, (_, _) => Task.CompletedTask), new Sources(At("/python.zip", pythonHash), At("/pip.whl")), new Log(_temp.Path));
+    }
+
+    // what pip leaves behind: a .dist-info with its RECORD per library of the file it was given
+    private void Install(string requirements)
+    {
+        foreach (var line in File.ReadAllLines(requirements).Where(l => l.Contains("==", StringComparison.Ordinal)))
+        {
+            var folder = Path.Combine(_temp.Folders.Python, "Lib", "site-packages", line.Split("==")[0] + "-1.0.dist-info");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "RECORD"), "");
+        }
     }
 
     [Fact]
@@ -79,6 +93,11 @@ public class SetupTests : IDisposable
         await setup.RunAsync(seen.Add, CancellationToken.None);
         Assert.True(setup.Done);
         Assert.Equal(["python", "libraries", "models"], seen.Select(p => p.Step).Distinct());
+        var percents = seen.Select(p => p.Percent).ToList();
+        Assert.Equal(percents.Order(), percents);
+        Assert.Equal(100, percents[^1]);
+        Assert.Equal((2, 2), ((int)seen[^1].Parts.Install.Done, (int)seen[^1].Parts.Install.Total));
+        Assert.Equal(seen[^1].Parts.Libraries.Total, seen[^1].Parts.Libraries.Done);
         Assert.Equal(2, _pip);                                   // setuptools first, then everything
         Assert.Contains(workers, File.ReadAllText(Path.Combine(_temp.Folders.Python, "python312._pth")));
         Assert.True(File.Exists(Path.Combine(_temp.Folders.Python, "Lib", "site-packages", "pip", "__init__.py")));
@@ -123,6 +142,89 @@ public class SetupTests : IDisposable
         var e = await Assert.ThrowsAsync<ProblemException>(() => Make(Workers(bigHash: new string('1', 64))).RunAsync(_ => { }, CancellationToken.None));
         Assert.Equal(ProblemException.DownloadFailed, e.Code);
         Assert.Equal(0, _pip);
+    }
+
+    [Fact]
+    public async Task The_models_are_loaded_while_the_libraries_are_installed()
+    {
+        TaskCompletionSource pip = new(), fetch = new();
+        _run = async (command, line, ct) =>
+        {
+            var mine = command.Arguments.Contains("pip") ? pip : fetch;
+            var other = mine == pip ? fetch : pip;
+            mine.TrySetResult();
+            await other.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);       // both run at once, or this never comes
+            if (mine == pip) Install(command.Arguments[^1]);
+            return 0;
+        };
+        var setup = Make(Workers());
+        await setup.RunAsync(_ => { }, CancellationToken.None);
+        Assert.True(setup.Done);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_failure_of_one_side_ends_the_other(bool pipFails)
+    {
+        var ended = false;
+        _run = async (command, line, ct) =>
+        {
+            var isPip = command.Arguments.Contains("pip");
+            if (isPip == pipFails)
+            {
+                await Task.Delay(50, ct);
+                return 1;
+            }
+            try { await Task.Delay(TimeSpan.FromSeconds(30), ct); }
+            finally { ended = ct.IsCancellationRequested; }
+            return 0;
+        };
+        var setup = Make(Workers());
+        var e = await Assert.ThrowsAsync<ProblemException>(() => setup.RunAsync(_ => { }, CancellationToken.None));
+        Assert.Equal(pipFails ? ProblemException.InstallFailed : ProblemException.DownloadFailed, e.Code);
+        Assert.True(ended);
+        Assert.False(setup.Done);
+    }
+
+    [Fact]
+    public async Task A_cancel_ends_both_sides()
+    {
+        var running = 0;
+        _run = async (_, _, ct) =>
+        {
+            Interlocked.Increment(ref running);
+            try { await Task.Delay(TimeSpan.FromSeconds(30), ct); }
+            finally { Interlocked.Decrement(ref running); }
+            return 0;
+        };
+        using var cancel = new CancellationTokenSource();
+        var run = Make(Workers()).RunAsync(_ => { }, cancel.Token);
+        await Wait.For(() => Volatile.Read(ref running) == 2);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+        Assert.Equal(0, running);
+    }
+
+    /// <summary>A half done installation of 0.1.0-dev.3: its markers, a wheel that is whole, one that is half there.</summary>
+    [Fact]
+    public async Task A_setup_of_dev3_goes_on_without_starting_over()
+    {
+        var workers = Workers();
+        var folders = _temp.Folders;
+        var wheels = Path.Combine(folders.Cache, "wheels");
+        Directory.CreateDirectory(wheels);
+        Directory.CreateDirectory(folders.Python);
+        File.WriteAllText(Path.Combine(folders.Python, "python.exe"), "py");
+        File.WriteAllText(Path.Combine(folders.Python, ".python"), Sha(_files["/python.zip"]) + Sha(_files["/pip.whl"]));
+        File.WriteAllBytes(Path.Combine(wheels, "setuptools.whl"), _files["/setuptools.whl"]);
+        File.WriteAllBytes(Path.Combine(wheels, "big.whl.part"), _files["/big.whl"][..300_000]);
+        var seen = new List<SetupProgress>();
+        await Make(workers).RunAsync(seen.Add, CancellationToken.None);
+        var asked = Assert.Single(_server.Asked);
+        Assert.Equal(("/big.whl", "bytes=300000-"), (asked.Path, asked.Range));
+        Assert.Equal("libraries", seen[0].Step);
+        Assert.True(seen[0].Parts.Libraries.Done >= 300_000);
     }
 
     [Theory]

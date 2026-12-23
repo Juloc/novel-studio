@@ -15,6 +15,8 @@ public sealed record Services(IProtector Protector, IMachine Machine, IProcesses
     public Func<bool> AutostartOn { get; init; } = () => false;
     /// <summary>How often the window asks what is spoken.</summary>
     public TimeSpan NowEvery { get; init; } = TimeSpan.FromSeconds(10);
+    /// <summary>How often it is asked with the window closed while something is worked on: the icon beside the clock shows it.</summary>
+    public TimeSpan NowEveryClosed { get; init; } = TimeSpan.FromSeconds(30);
     /// <summary>How often the screen is looked at.</summary>
     public TimeSpan ScreenEvery { get; init; } = TimeSpan.FromSeconds(5);
     public TimeProvider Clock { get; init; } = TimeProvider.System;
@@ -41,9 +43,9 @@ public sealed class Controller
     private AppClient? _client;
     private SetupProgress? _setup;
     private readonly SetupMeter _meter;
-    private volatile bool _speaking, _visible;
+    private volatile bool _speaking, _visible, _working, _askNow;
     private NowState? _now;
-    private (string Chapter, DateTimeOffset At, int Done)? _pace;
+    private WorkerEvent? _event;
     private long? _bytes;
     private string _notice = "";
     private readonly GameGate _gate;
@@ -61,7 +63,7 @@ public sealed class Controller
     public Settings Settings { get; }
     /// <summary>The folders, the large part where it was chosen.</summary>
     public Folders Folders => Settings.Large is { } large ? _base with { Large = large, Trusted = Settings.MadeFolder is null } : _base;
-    /// <summary>Whether the window is looked at: only then it is asked what is spoken.</summary>
+    /// <summary>Whether the window is looked at: then it is asked more often what is spoken.</summary>
     public bool Visible { set => _visible = value; }
     public View Current { get; private set; }
     public bool Connected => _keys.Read() is not null;
@@ -78,6 +80,9 @@ public sealed class Controller
             Current = view;
         }
         _speaking = view.Kind == ViewKind.Speaking;
+        var working = view.Kind is ViewKind.Speaking or ViewKind.Waiting;
+        if (working && !_working) _askNow = true;
+        _working = working;
         Changed?.Invoke(view);
     }
 
@@ -133,6 +138,7 @@ public sealed class Controller
     {
         Begin(async ct =>
         {
+            (_event, _askNow) = (null, true);
             var reporter = new Reporter(_services.Clock);
             if (Settings.Large is not null && !DriveGone())
             {
@@ -155,7 +161,7 @@ public sealed class Controller
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { _log.Write($"paused: {e.GetType().Name}"); }
             }
-            await Task.WhenAll(ReportAsync(key, Client(Settings.Address!), reporter, ct), UpdatesAsync(key, ct));
+            await Task.WhenAll(ReportAsync(key, Client(Settings.Address!), reporter, ct), UpdatesAsync(key, ct), NowBesideAsync(key, Client(Settings.Address!), ct));
         }, View.Of(_texts, ViewKind.Paused));
     }
 
@@ -381,20 +387,16 @@ public sealed class Controller
 
     private Work MakeWork()
     {
-        var current = _now?.Current;
         Speaking? chapter = null;
-        if (current is not null)
-        {
-            var id = current.Novel + "\n" + current.Chapter;
-            var now = _services.Clock.GetUtcNow();
-            if (_pace is not { } pace || pace.Chapter != id || current.Done < pace.Done) _pace = pace = (id, now, current.Done);
-            // the pace of this chapter gives the time left, once a few sentences went by
-            var seconds = (now - pace.At).TotalSeconds;
-            var minutes = current.Done > pace.Done && seconds > 0
-                ? (int?)Math.Max(1, (int)Math.Ceiling((current.Total - current.Done) * seconds / (current.Done - pace.Done) / 60)) : null;
-            chapter = new Speaking(current.Novel, current.Chapter, current.Done, current.Total, minutes);
-        }
-        return new Work(chapter, _now?.Next ?? [], Folders.Large, _bytes, Settings.GamesFirst, _services.AutostartOn(), _notice);
+        if (_now?.Current is { } c)
+            chapter = new Speaking(c.Novel, c.Chapter, c.Done, c.Total, c.Left is { } left ? (int)Math.Max(1, (left + 59) / 60) : null)
+            {
+                Own = c.Own, Step = c.Step, VoicesDone = c.VoicesDone, VoicesTotal = c.VoicesTotal, Figure = c.Figure, Text = c.Text, Number = c.Number,
+            };
+        var loading = _event?.Loading == true;
+        var hint = loading ? _texts.LoadingModel
+            : _event is { State: "waiting", Free: { } free, Need: { } need } ? _texts.MemoryShort(free, need) : "";
+        return new Work(chapter, _now?.Next ?? [], Folders.Large, _bytes, Settings.GamesFirst, _services.AutostartOn(), _notice) { Loading = loading, Hint = hint };
     }
 
     private View Working(ViewKind kind) => View.Of(_texts, kind) with { Work = MakeWork() };
@@ -427,19 +429,19 @@ public sealed class Controller
         }, View.Of(_texts, ViewKind.Starting));
     }
 
-    // what is spoken, only while somebody looks and something is spoken; a title is shown, never written down
+    // what is spoken: often while somebody looks, else seldom and only while something is worked on; a title is shown, never written down
     private async Task NowAsync(string key, AppClient client, CancellationToken ct)
     {
         var asked = DateTimeOffset.MinValue;
         while (true)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(1000, _services.NowEvery.TotalMilliseconds)), ct);
-            if (!_visible || !_speaking)
-            {
-                asked = DateTimeOffset.MinValue;
-                continue;
-            }
-            if (_services.Clock.GetUtcNow() - asked < _services.NowEvery) continue;
+            View view;
+            lock (_lock) view = Current;
+            if (view.Work is null) continue;
+            TimeSpan? every = _visible ? _services.NowEvery : _working ? _services.NowEveryClosed : null;
+            if (!_askNow && (every is null || _services.Clock.GetUtcNow() - asked < every)) continue;
+            _askNow = false;
             asked = _services.Clock.GetUtcNow();
             try
             {
@@ -449,6 +451,29 @@ public sealed class Controller
             catch (HttpRequestException) { /* the next round asks again */ }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
         }
+    }
+
+    // beside work that goes on for ever, a key that is taken back has to end it
+    private async Task NowBesideAsync(string key, AppClient client, CancellationToken ct)
+    {
+        try { await NowAsync(key, client, ct); }
+        catch (RefusedException) { Refused(); Cancel(); }
+    }
+
+    /// <summary>"Speak this now": the chapter goes to the front, and the list is read again at once.</summary>
+    public async Task SpeakNowAsync(Guid chapter)
+    {
+        if (_keys.Read() is not { } key || Settings.Address is not { } address) return;
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var client = Client(address);
+            if (!await client.FirstAsync(key, chapter, limit.Token)) _log.Write("speak next: the app said no");
+            _now = await client.NowAsync(key, limit.Token);
+            Refresh();
+        }
+        catch (RefusedException) { Refused(); Cancel(); }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { _log.Write($"speak next: {e.GetType().Name}"); }
     }
 
     private async Task SpeakAsync(string key, AppClient client, Reporter reporter, CancellationToken ct)
@@ -510,17 +535,21 @@ public sealed class Controller
             while (GameFirst())
             {
                 reporter.Set(new Report("waiting"));
+                _event = null;
                 Show(Working(ViewKind.Game));
                 await Task.Delay(_services.ScreenEvery, ct);
             }
             reporter.Set(null);
+            _event = null;
             Show(View.Of(_texts, ViewKind.Starting));
             using var game = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var run = new Runner(_services.Processes, _log, _services.Clock, _services.Wait).RunAsync(worker, said =>
             {
                 if (game.IsCancellationRequested) return;
-                var kind = said switch { "working" => ViewKind.Speaking, "waiting" => ViewKind.Waiting, "offline" => ViewKind.Offline, _ => ViewKind.Ready };
-                if (kind != ViewKind.Speaking) (_now, _pace) = (null, null);
+                var kind = said.State switch { "working" => ViewKind.Speaking, "waiting" => ViewKind.Waiting, "offline" => ViewKind.Offline, _ => ViewKind.Ready };
+                // with nothing to do no chapter is spoken; while it waits for memory or a model the one it has stays
+                if (kind is not (ViewKind.Speaking or ViewKind.Waiting) && _now is { } now) _now = now with { Current = null };
+                _event = said;
                 Show(Working(kind));
             }, game.Token);
             while (!run.IsCompleted)

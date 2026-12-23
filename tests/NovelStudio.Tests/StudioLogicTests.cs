@@ -5,6 +5,21 @@ namespace NovelStudio.Tests;
 /// <summary>The rules for speakers, the check of AI answers and the choice and hashes of voices (PIPELINE 3 to 6).</summary>
 public sealed class StudioLogicTests
 {
+    [Fact]
+    public void The_time_left_comes_from_the_pace_of_the_latest_run()
+    {
+        var now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        DateTimeOffset At(int seconds) => now.AddSeconds(seconds);
+        Assert.Null(Speaking.Left([], 10));
+        // one step says nothing about the pace yet
+        Assert.Null(Speaking.Left([At(0), At(0), At(0)], 10));
+        // two sentences in 60 seconds, ten are open
+        Assert.Equal(300, Speaking.Left([At(0), At(0), At(-60), At(-60), At(-60)], 10));
+        Assert.Null(Speaking.Left([At(0), At(-60)], 0));
+        // what was made before a long pause does not count
+        Assert.Equal(100, Speaking.Left([At(0), At(-20), At(-5000), At(-9000)], 5));
+    }
+
     private static readonly (int, string, IReadOnlyList<string>)[] Figures = [(0, "Narrator", []), (1, "Mira", ["die Heilerin"]), (2, "Kael", [])];
 
     private static Dictionary<int, int> Rules(string text) =>

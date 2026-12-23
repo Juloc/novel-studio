@@ -16,6 +16,7 @@ public class ControllerTests : IDisposable
     private Action<string>? _say;
     private Command? _workerCommand;
     private int _state = 204;
+    private string _now = """{"current":null,"next":[]}""";
     private bool _autostart, _missing;
     private readonly FakeScreen _screen = new();
     private readonly FakeMachine _machine = new();
@@ -29,6 +30,8 @@ public class ControllerTests : IDisposable
             "/api/connect/token" => Answer.Json("""{"key":"cak_thekeythekeythekey"}"""),
             "/api/connect/me" => new Answer(204),
             "/api/worker/v1/state" => new Answer(_state),
+            "/api/worker/v1/now" => Answer.Json(_now),
+            "/api/worker/v1/first" => new Answer(204),
             "/python.zip" or "/pip.whl" => _missing ? new Answer(404) : new Answer(200, _python),
             _ => new Answer(404),
         });
@@ -85,6 +88,7 @@ public class ControllerTests : IDisposable
             Suggest = () => Path.Combine(_temp.Path, "stimmen"),
             AutostartOn = () => _autostart,
             NowEvery = TimeSpan.FromMilliseconds(20),
+            NowEveryClosed = TimeSpan.FromMilliseconds(40),
             ScreenEvery = TimeSpan.FromMilliseconds(20),
         } with { Clock = _clock };
         var controller = new Controller(_temp.Folders, services, new Texts(true), new Log(_temp.Folders.Logs), "My PC!", "1.0", Path.Combine(_temp.Path, "none.exe"));
@@ -238,6 +242,32 @@ public class ControllerTests : IDisposable
         Assert.Equal(ViewKind.Ready, controller.Current.Kind);
         await controller.StopAsync();
         Assert.Equal(3, _ends);
+    }
+
+    [Fact]
+    public async Task What_is_spoken_is_asked_with_the_window_closed_while_it_works_and_a_chapter_is_moved_to_the_front()
+    {
+        _now = """{"current":{"novel":"A secret title","chapter":"Kapitel 7","done":1,"total":4,"id":"00000000-0000-0000-0000-000000000007","own":true,"step":"speaking","text":"A secret sentence","number":2,"left":600},"next":[]}""";
+        var controller = Connected();
+        SkipDownloads();
+        controller.Start();
+        await Wait.For(() => controller.Current.Kind == ViewKind.Ready);
+        await Task.Delay(200);
+        Assert.DoesNotContain(_app.Asked, a => a.Path == "/api/worker/v1/now");       // nothing to do and nobody looks
+        _say!("{\"state\":\"working\",\"kind\":\"speak\"}");
+        await Wait.For(() => controller.Current.Work?.Chapter is { Chapter: "Kapitel 7", Minutes: 10 });
+        _say!("{\"state\":\"working\",\"kind\":\"clip\",\"loading\":true}");
+        Assert.Contains("Stimmenmodell", controller.Current.Work!.Hint);
+        _say!("{\"state\":\"waiting\",\"free\":1.2,\"need\":5.3}");
+        Assert.Equal((ViewKind.Waiting, "Kapitel 7"), (controller.Current.Kind, controller.Current.Work!.Chapter!.Chapter));
+        Assert.Contains("1,2 GB", controller.Current.Work!.Hint);
+        await controller.SpeakNowAsync(Guid.Parse("00000000-0000-0000-0000-000000000009"));
+        Assert.Contains(_app.Asked, a => a.Path == "/api/worker/v1/first" && a.Body.Contains("000000000009", StringComparison.Ordinal));
+        _say!("{\"state\":\"ready\"}");
+        Assert.Null(controller.Current.Work!.Chapter);
+        await controller.StopAsync();
+        var log = Path.Combine(_temp.Folders.Logs, "speaker.log");
+        if (File.Exists(log)) Assert.DoesNotContain("secret", File.ReadAllText(log));
     }
 
     [Fact]

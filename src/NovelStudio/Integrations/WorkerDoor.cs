@@ -74,6 +74,11 @@ public static class WorkerDoor
             if (!found.Ok) await RefuseAsync(ctx, found.Error!);
             else await ctx.Response.WriteAsJsonAsync(found.Value, Json, ctx.RequestAborted);
         });
+        app.MapPost(Prefix + "/first", async (HttpContext ctx, MoveFirst service) =>
+        {
+            if (await BodyAsync<FirstRequest>(ctx) is not { } input) return;
+            await NoContentAsync(ctx, await RunAsync(ctx, service, input with { App = ConnectedApps.Current(ctx)!.Id }));
+        });
         app.MapGet(Prefix + "/program", async (HttpContext ctx, SpeakerProgram program, AppInfo info) =>
         {
             ctx.Response.Headers.CacheControl = "no-store";

@@ -6,15 +6,31 @@ public enum Glyph { Headphones, Download, Check, Microphone, Link, Globe, Pause,
 
 public enum ViewAction { None, SubmitAddress, Connect, Cancel, Pause, Resume, Open, Retry, UseFolder, GoOnAnyway }
 
-/// <summary>The chapter being spoken; <see cref="Minutes"/> is absent while the pace is not known.</summary>
-public sealed record Speaking(string Novel, string Chapter, int Done, int Total, int? Minutes);
+/// <summary>The chapter being spoken; <see cref="Minutes"/> is absent while the pace is not known. Another person's chapter is not <see cref="Own"/> and has no names and no text.</summary>
+public sealed record Speaking(string Novel, string Chapter, int Done, int Total, int? Minutes)
+{
+    public bool Own { get; init; } = true;
+    /// <summary><c>voices</c>, <c>speaking</c> or <c>mixing</c>.</summary>
+    public string Step { get; init; } = "speaking";
+    public int VoicesDone { get; init; }
+    public int VoicesTotal { get; init; }
+    public string? Figure { get; init; }
+    public string? Text { get; init; }
+    public int? Number { get; init; }
+    public int Percent => Total > 0 ? (int)(100L * Math.Clamp(Done, 0, Total) / Total) : 0;
+}
 
 /// <summary>What the working window shows beside its state: what is spoken, what comes next, the switches and the folder.</summary>
 public sealed record Work(Speaking? Chapter, IReadOnlyList<NowChapter> Next, string Folder, long? Bytes, bool Games, bool Autostart, string Notice = "")
 {
+    /// <summary>A voice model is being loaded.</summary>
+    public bool Loading { get; init; }
+    /// <summary>What the worker does that takes long, in plain words; empty else.</summary>
+    public string Hint { get; init; } = "";
+
     // the list is compared by its content, so an unchanged answer redraws nothing
     public bool Equals(Work? other) => other is not null && Chapter == other.Chapter && Next.SequenceEqual(other.Next) && Folder == other.Folder
-        && Bytes == other.Bytes && Games == other.Games && Autostart == other.Autostart && Notice == other.Notice;
+        && Bytes == other.Bytes && Games == other.Games && Autostart == other.Autostart && Notice == other.Notice && Loading == other.Loading && Hint == other.Hint;
 
     public override int GetHashCode() => HashCode.Combine(Chapter, Next.Count, Folder, Bytes, Games, Autostart, Notice);
 }

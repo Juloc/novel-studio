@@ -76,6 +76,7 @@ internal static class Icons
     };
 
     public const string Play = "M8,5 L19,12 L8,19 Z";
+    public const string Up = "M12,19 L12,5 M6,11 L12,5 L18,11";
 
     public static Control Make(Glyph glyph, double size, Color color) => Make(Path_(glyph), size, color);
 

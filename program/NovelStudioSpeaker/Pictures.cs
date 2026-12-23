@@ -28,8 +28,14 @@ internal static class Pictures
         var plan = new FolderPlan(@"E:\Novel Studio Stimmen", 239L << 30, 465L << 30, FolderRefusal.None, true);
         SetupProgress Setup(long libraries, long install, long models, int percent, long? speed, int? left, string now, bool installing = false) =>
             new(installing ? "models" : "libraries", 0, 0, new Parts(new(libraries, 3_100_000_000), new(install, 53), new(models, 10_700_000_000)), percent, speed, left, now, installing);
-        var next = new NowChapter[] { new("Der kleine Leuchtturm", "13", 0, 188) };
-        var work = new Work(new Speaking("Der kleine Leuchtturm", "12", 48, 212, 14), next, @"E:\Novel Studio Stimmen", 14 * G, true, true);
+        var next = new NowChapter[]
+        {
+            new("Der kleine Leuchtturm", "13", 0, 188) { Id = Guid.NewGuid() },
+            new("", "", 0, 240) { Own = false },
+            new("Der kleine Leuchtturm", "14", 68, 240) { Id = Guid.NewGuid() },
+        };
+        var speaking = new Speaking("Der kleine Leuchtturm", "12", 48, 212, 14) { VoicesDone = 4, VoicesTotal = 4, Figure = "Mira", Number = 49, Text = "Das Licht ist wieder aus, sagte sie leise." };
+        var work = new Work(speaking, next, @"E:\Novel Studio Stimmen", 14 * G, true, true);
         var idle = work with { Chapter = null, Next = [] };
         View Working(ViewKind kind, Work w) => View.Of(t, kind) with { Work = w };
         return
@@ -45,6 +51,11 @@ internal static class Pictures
             ("09-bereit", Working(ViewKind.Ready, idle)),
             ("10-spricht", Working(ViewKind.Speaking, work)),
             ("11-spricht-ohne-now", Working(ViewKind.Speaking, idle)),
+            ("11a-stimmen", Working(ViewKind.Speaking, work with { Chapter = speaking with { Step = "voices", Done = 0, VoicesDone = 1, Minutes = null, Text = null, Figure = null, Number = null } })),
+            ("11b-zusammensetzen", Working(ViewKind.Speaking, work with { Chapter = speaking with { Step = "mixing", Done = 212, Minutes = null, Text = null } })),
+            ("11c-laedt-modell", Working(ViewKind.Speaking, work with { Chapter = speaking with { Step = "voices", Done = 0, VoicesDone = 0, Minutes = null, Text = null }, Loading = true, Hint = t.LoadingModel })),
+            ("11d-fremdes-kapitel", Working(ViewKind.Speaking, work with { Chapter = new Speaking("", "", 12, 90, 6) { Own = false, VoicesDone = 3, VoicesTotal = 3 } })),
+            ("11e-speicher-mit-zahlen", Working(ViewKind.Waiting, idle with { Hint = t.MemoryShort(1.2, 5.3) })),
             ("12-wartet-auf-speicher", Working(ViewKind.Waiting, idle)),
             ("13-spiel-geht-vor", Working(ViewKind.Game, idle)),
             ("14-pausiert", Working(ViewKind.Paused, idle)),
@@ -64,6 +75,12 @@ internal static class Pictures
     private static async Task AllAsync(string folder)
     {
         Directory.CreateDirectory(folder);
+        foreach (var size in new[] { 16, 20, 24, 32 })
+            foreach (var (name, state, percent) in new[] { ("bereit", TrayState.Idle, 0), ("arbeitet", TrayState.Working, 23), ("arbeitet-voll", TrayState.Working, 80), ("pausiert", TrayState.Paused, 23) })
+            {
+                using var icon = TrayArt.Draw(new TrayPicture(state, percent, size));
+                icon.Save(Path.Combine(folder, $"tray-{name}-{size}.png"), PngBitmapEncoderOptions.Default);
+            }
         foreach (var german in new[] { true, false })
         {
             var t = new Texts(german);

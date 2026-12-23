@@ -1,4 +1,5 @@
 """--events: the lines for the speaking program and what the app is told."""
+import contextlib
 import json
 import threading
 import time
@@ -8,7 +9,7 @@ import helpers  # noqa: F401
 from door import Door, Offline, Refused
 from events import Events
 from fake_door import FakeDoor
-from models import Card as RealCard
+from models import DESIGN, FLOOR, LIBRARIES, NEEDS, Card as RealCard
 from test_loop import Card, LoopCase
 import main
 
@@ -70,6 +71,35 @@ class Lines(unittest.TestCase):
         card.resumed = lambda: events.set("working", "clip")
         self.assertTrue(card._room("openai/whisper-large-v3-turbo"))
         self.assertEqual([line["state"] for line in out.lines], ["waiting", "working"])
+
+
+class Said(unittest.TestCase):
+    def test_loading_and_memory_are_lines_of_their_own_and_the_app_hears_only_the_state(self):
+        door, out = StateDoor(), Recorder()
+        events = Events(door, "pc", "1.0", out=out)
+        self.addCleanup(events.close)
+        events.set("working", "clip")
+        self.assertTrue(until(lambda: len(door.told) == 1))
+        events.set("working", "clip", loading=True)
+        events.set("working", "clip", loading=True)
+        events.set("working", "clip")
+        events.set("waiting", "clip", free=1.2, need=5.3)
+        self.assertTrue(until(lambda: len(door.told) == 2))
+        events.close()
+        self.assertEqual(out.lines, [{"state": "working", "kind": "clip"}, {"state": "working", "kind": "clip", "loading": True},
+                                     {"state": "working", "kind": "clip"}, {"state": "waiting", "kind": "clip", "free": 1.2, "need": 5.3}])
+        self.assertEqual([told[2] for told in door.told], ["working", "waiting"])
+
+    def test_the_card_says_when_a_voice_model_loads_and_what_a_wait_needs(self):
+        said, free = [], iter([1.0, 1.0, 1.0, 100.0, 100.0])
+        card = RealCard(lambda m: None, lambda s: None, free=lambda: next(free, 100.0))
+        card.loading = said.append
+        card._libraries = lambda: None
+        card._load = lambda name: object()
+        card.memory = contextlib.nullcontext
+        card.get(DESIGN)
+        self.assertEqual(said, [True, False])
+        self.assertEqual(card.short, (1.0, NEEDS[DESIGN] + LIBRARIES + FLOOR))
 
 
 class Loop(LoopCase):

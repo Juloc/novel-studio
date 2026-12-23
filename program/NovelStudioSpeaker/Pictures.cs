@@ -89,16 +89,19 @@ internal static class Pictures
         if (name.StartsWith("07-", StringComparison.Ordinal)) window.ShowDetails();
         if (focus) window.FocusButton();
         await Task.Delay(700);
+        var handle = window.TryGetPlatformHandle()!.Handle;
         // the window as Windows draws it, with its title bar
-        using (var whole = Grab(window.TryGetPlatformHandle()!.Handle)) whole.Save(Path.Combine(folder, name + ".png"), PngBitmapEncoderOptions.Default);
-        // and the inside drawn at 150 and 200 %
-        foreach (var scale in new[] { 1.5, 2.0 })
+        using (var whole = Grab(handle)) whole.Save(Path.Combine(folder, name + ".png"), PngBitmapEncoderOptions.Default);
+        // and as on a screen at 150 and 200 %: the window is told that its screen changed, and draws itself anew
+        foreach (var dpi in new[] { 144, 192 })
         {
             if (focus || name.EndsWith("-en", StringComparison.Ordinal)) break;
-            var size = window.Inside.Bounds.Size;
-            using var drawn = new RenderTargetBitmap(PixelSize.FromSize(size, scale), new Vector(96 * scale, 96 * scale));
-            drawn.Render(window.Inside);
-            drawn.Save(Path.Combine(folder, $"{name}-{scale * 100:0}.png"), PngBitmapEncoderOptions.Default);
+            Native.GetWindowRect(handle, out var at);
+            var grown = new Native.Rect { Left = at.Left, Top = at.Top, Right = at.Right, Bottom = at.Bottom };
+            SendMessageW(handle, 0x02E0, dpi | (dpi << 16), ref grown);       // WM_DPICHANGED
+            await Task.Delay(700);
+            using var drawn = Grab(handle);
+            drawn.Save(Path.Combine(folder, $"{name}-{dpi * 100 / 96}.png"), PngBitmapEncoderOptions.Default);
         }
         window.Close();
     }
@@ -143,6 +146,8 @@ internal static class Pictures
         public int Compression, ImageSize, XPels, YPels, Used, Important;
     }
 
+    [DllImport("user32")]
+    private static extern nint SendMessageW(nint window, uint message, nint w, ref Native.Rect l);
     [DllImport("dwmapi")]
     private static extern int DwmGetWindowAttribute(nint window, int attribute, out Native.Rect value, int size);
     [DllImport("user32")]

@@ -1,31 +1,50 @@
 namespace NovelStudio.Speaker;
 
-public enum ViewKind { Starting, Address, Start, Browser, Drive, Setup, Ready, Speaking, Waiting, Game, Paused, Offline, Problem }
+public enum ViewKind { Starting, Address, Start, Browser, Folder, Setup, Ready, Speaking, Waiting, Game, Paused, Offline, Problem, Moving }
 
-public enum Glyph { Headphones, Download, Check, Microphone, Link, Globe, Pause, Clock, CloudOff, Warning, Disk, Screen }
+public enum Glyph { Headphones, Download, Check, Microphone, Link, Globe, Pause, Clock, CloudOff, Warning, Disk, Screen, Folder }
 
-public enum ViewAction { None, SubmitAddress, Connect, Cancel, Pause, Resume, Open, Retry, ChooseDrive, GoOnAnyway }
+public enum ViewAction { None, SubmitAddress, Connect, Cancel, Pause, Resume, Open, Retry, UseFolder, GoOnAnyway }
 
-/// <summary>What the window shows: one sign, one heading, one sentence, a bar, a field or a list or none, one button. The window only draws it.</summary>
-public sealed record View(ViewKind Kind, Glyph Glyph, string Heading, string Sentence, string Button, ViewAction Action, double? Progress = null, bool AsksAddress = false)
+/// <summary>The chapter being spoken; <see cref="Minutes"/> is absent while the pace is not known.</summary>
+public sealed record Speaking(string Novel, string Chapter, int Done, int Total, int? Minutes);
+
+/// <summary>What the working window shows beside its state: what is spoken, what comes next, the switches and the folder.</summary>
+public sealed record Work(Speaking? Chapter, IReadOnlyList<NowChapter> Next, string Folder, long? Bytes, bool Games, bool Autostart, string Notice = "")
 {
-    public IReadOnlyList<DriveItem>? Drives { get; init; }
-    public string? Chosen { get; init; }
+    // the list is compared by its content, so an unchanged answer redraws nothing
+    public bool Equals(Work? other) => other is not null && Chapter == other.Chapter && Next.SequenceEqual(other.Next) && Folder == other.Folder
+        && Bytes == other.Bytes && Games == other.Games && Autostart == other.Autostart && Notice == other.Notice;
 
-    public static View Of(Texts t, ViewKind kind, double? progress = null, string? sentence = null) => kind switch
+    public override int GetHashCode() => HashCode.Combine(Chapter, Next.Count, Folder, Bytes, Games, Autostart, Notice);
+}
+
+/// <summary>What the window shows; it only draws it. <see cref="Button"/> and <see cref="Action"/> are the main button.</summary>
+public sealed record View(ViewKind Kind, Glyph Glyph, string Heading, string Sentence, string Button, ViewAction Action)
+{
+    public bool AsksAddress => Kind == ViewKind.Address;
+    /// <summary>The address of the app: shown before connecting, filled into the field.</summary>
+    public string? Address { get; init; }
+    public FolderPlan? Plan { get; init; }
+    public SetupProgress? Setup { get; init; }
+    public Work? Work { get; init; }
+    /// <summary>How far a move is, 0 to 1.</summary>
+    public double? Fraction { get; init; }
+
+    public static View Of(Texts t, ViewKind kind, string? sentence = null) => kind switch
     {
-        ViewKind.Address => new(kind, Glyph.Globe, t.AddressHeading, sentence ?? t.AddressSentence, t.AddressButton, ViewAction.SubmitAddress, AsksAddress: true),
+        ViewKind.Address => new(kind, Glyph.Globe, t.AddressHeading, sentence ?? t.AddressSentence, t.AddressButton, ViewAction.SubmitAddress),
         ViewKind.Start => new(kind, Glyph.Headphones, t.ConnectHeading, sentence ?? t.ConnectSentence, t.ConnectButton, ViewAction.Connect),
         ViewKind.Browser => new(kind, Glyph.Link, t.BrowserHeading, t.BrowserSentence, t.CancelButton, ViewAction.Cancel),
-        ViewKind.Game => new(kind, Glyph.Screen, t.GameHeading, t.GameSentence, t.GameButton, ViewAction.GoOnAnyway),
-        ViewKind.Drive => new(kind, Glyph.Disk, t.DriveHeading, t.DriveSentence, t.DriveButton, ViewAction.ChooseDrive),
-        ViewKind.Setup => new(kind, Glyph.Download, t.SetupHeading, sentence ?? t.CheckSentence, t.PauseButton, ViewAction.Pause, progress ?? 0),
+        ViewKind.Folder => new(kind, Glyph.Disk, t.FolderHeading, sentence ?? t.FolderSentence, t.SetUpButton, ViewAction.UseFolder),
+        ViewKind.Setup => new(kind, Glyph.Download, t.SetupHeading, sentence ?? t.SetupSentence, t.PauseButton, ViewAction.Pause),
         ViewKind.Ready => new(kind, Glyph.Check, t.ReadyHeading, t.ReadySentence, t.OpenButton, ViewAction.Open),
-        // the worker says that it speaks, not how far it is: the bar moves without a number
-        ViewKind.Speaking => new(kind, Glyph.Microphone, t.SpeakingHeading, t.SpeakingSentence, t.PauseButton, ViewAction.Pause, -1),
+        ViewKind.Speaking => new(kind, Glyph.Microphone, t.SpeakingHeading, t.SpeakingSentence, t.PauseButton, ViewAction.Pause),
         ViewKind.Waiting => new(kind, Glyph.Clock, t.WaitingHeading, t.WaitingSentence, t.PauseButton, ViewAction.Pause),
-        ViewKind.Paused => new(kind, Glyph.Pause, t.PausedHeading, t.PausedSentence, t.ResumeButton, ViewAction.Resume, progress),
+        ViewKind.Game => new(kind, Glyph.Screen, t.GameHeading, t.GameSentence, t.GameButton, ViewAction.GoOnAnyway),
+        ViewKind.Paused => new(kind, Glyph.Pause, t.PausedHeading, sentence ?? t.PausedSentence, t.ResumeButton, ViewAction.Resume),
         ViewKind.Offline => new(kind, Glyph.CloudOff, t.OfflineHeading, t.OfflineSentence, t.RetryButton, ViewAction.Retry),
+        ViewKind.Moving => new(kind, Glyph.Folder, t.MovingHeading, sentence ?? t.MovingSentence, "", ViewAction.None),
         _ => new(ViewKind.Starting, Glyph.Headphones, t.StartingHeading, t.StartingSentence, t.OpenButton, ViewAction.Open),
     };
 

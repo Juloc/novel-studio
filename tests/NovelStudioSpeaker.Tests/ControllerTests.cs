@@ -81,7 +81,10 @@ public class ControllerTests : IDisposable
             url => { if (url.Contains("/settings/worker/connect", StringComparison.Ordinal)) _ = AllowAsync(url); },
             on => _autostart = on, address => new AppClient(address), _screen)
         {
-            LargeFolder = (data, _) => data,
+            Folders = Rules(),
+            Suggest = () => Path.Combine(_temp.Path, "stimmen"),
+            AutostartOn = () => _autostart,
+            NowEvery = TimeSpan.FromMilliseconds(20),
             ScreenEvery = TimeSpan.FromMilliseconds(20),
         } with { Clock = _clock };
         var controller = new Controller(_temp.Folders, services, new Texts(true), new Log(_temp.Folders.Logs), "My PC!", "1.0", Path.Combine(_temp.Path, "none.exe"));
@@ -89,24 +92,33 @@ public class ControllerTests : IDisposable
         return controller;
     }
 
+    // every drive is fixed; Q: has 10 GB
+    private FolderRules Rules() => new(root => root.StartsWith('Q') ? (true, 10L << 30, 20L << 30) : (true, _machine.Free, 500L << 30), [Path.Combine(_temp.Path, "windows")], []);
+
     private async Task AllowAsync(string url)
     {
         var query = new Uri(url).Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]));
         await _browser.GetAsync($"{query["return"]}?code=abc&state={query["state"]}&iss={Uri.EscapeDataString(_app.Url)}");
     }
 
-    private void SkipDownloads()
+    private void SkipDownloads(string? large = null)
     {
+        var folders = large is null ? _temp.Folders : _temp.Folders with { Large = large };
         var workers = WorkerFiles.Write(_temp.Folders, "1.0");
-        Directory.CreateDirectory(_temp.Folders.Python);
-        File.WriteAllText(Path.Combine(_temp.Folders.Python, "python.exe"), "");
+        if (large is not null)
+        {
+            Directory.CreateDirectory(large);
+            File.WriteAllText(Path.Combine(large, FolderRules.MarkerName), "made");
+        }
+        Directory.CreateDirectory(folders.Python);
+        File.WriteAllText(Path.Combine(folders.Python, "python.exe"), "");
         var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(_python));
-        File.WriteAllText(Path.Combine(_temp.Folders.Python, ".python"), sha + sha);
+        File.WriteAllText(Path.Combine(folders.Python, ".python"), sha + sha);
         static string Print(string file) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
-        File.WriteAllText(Path.Combine(_temp.Folders.Python, ".libraries"), Print(Path.Combine(workers, "requirements.lock")));
-        Directory.CreateDirectory(_temp.Folders.Models);
+        File.WriteAllText(Path.Combine(folders.Python, ".libraries"), Print(Path.Combine(workers, "requirements.lock")));
+        Directory.CreateDirectory(folders.Models);
         // what 0.1.0-dev.3 wrote: the hash of its fetch.py
-        File.WriteAllText(Path.Combine(_temp.Folders.Models, ".fetched"), "77b48e383b1f91f31d3f7c73ba365424892778b6d6ba78d1db429809e7cebc48");
+        File.WriteAllText(Path.Combine(folders.Models, ".fetched"), "77b48e383b1f91f31d3f7c73ba365424892778b6d6ba78d1db429809e7cebc48");
     }
 
     [Fact]
@@ -123,7 +135,7 @@ public class ControllerTests : IDisposable
     public async Task From_the_address_to_speaking_pause_and_disconnect()
     {
         var controller = Make();
-        SkipDownloads();
+        SkipDownloads(Path.Combine(_temp.Path, "stimmen"));
         controller.Start();
         Assert.Equal(ViewKind.Address, controller.Current.Kind);
         controller.Press("http://studio.example.com");
@@ -131,13 +143,19 @@ public class ControllerTests : IDisposable
         controller.Press(_app.Url);
         Assert.Equal(ViewKind.Start, controller.Current.Kind);
         controller.Press();
-        await Wait.For(() => controller.Current.Kind == ViewKind.Drive);
+        await Wait.For(() => controller.Current.Kind == ViewKind.Folder);
         Assert.Equal(0, _starts);
-        var there = _machine.Fixed[0].Root;
-        Assert.Equal(there, controller.Current.Chosen);
-        controller.Press("Q:\\");       // not enough room: nothing happens
-        Assert.Equal(ViewKind.Drive, controller.Current.Kind);
-        controller.Press(there);
+        Assert.Equal(Path.Combine(_temp.Path, "stimmen"), controller.Current.Plan!.Path);
+        controller.PickFolder(Path.Combine(_temp.Path, "windows"));
+        Assert.Equal(FolderRefusal.SystemFolder, controller.Current.Plan!.Refusal);
+        controller.Press();       // refused: nothing happens
+        Assert.Equal(ViewKind.Folder, controller.Current.Kind);
+        Assert.Null(controller.Settings.Large);
+        controller.PickFolder(_temp.Folders.Data);       // it holds other things: a folder of our own inside
+        Assert.Equal(Path.Combine(_temp.Folders.Data, FolderRules.Name), controller.Current.Plan!.Path);
+        controller.PickFolder(Path.Combine(_temp.Path, "stimmen"));
+        // the downloads are done, in that folder
+        controller.Press();
         await _worker.Task.WaitAsync(TimeSpan.FromSeconds(20));
         await Wait.For(() => controller.Current.Kind == ViewKind.Ready);
         Assert.True(_autostart);

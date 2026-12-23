@@ -103,6 +103,7 @@ internal static class Program
         using (var world = new World(folders, installation))
         {
             var controller = new Controller(folders, world.Services, texts, world.Log, Environment.MachineName, Version, folders.Exe);
+            controller.RecoverMove();
             var where = controller.Folders;       // before disconnecting forgets a drive that is not there
             controller.DisconnectAsync().GetAwaiter().GetResult();
             installation.Remove(where);
@@ -166,6 +167,15 @@ internal static class Program
             Quit();
         });
         window.Pressed += typed => controller.Press(typed);
+        window.ChangeAddress += controller.ChangeAddress;
+        window.OpenApp += controller.OpenApp;
+        window.FolderPicked += controller.PickFolder;
+        window.GamesFirst += controller.SetGamesFirst;
+        window.Autostart += controller.SetAutostart;
+        window.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == Visual.IsVisibleProperty) controller.Visible = window.IsVisible;
+        };
         instance.Listen(told => Later(() =>
         {
             if (told == "quit") Quit();
@@ -201,17 +211,20 @@ internal static class Program
                 ? url => File.WriteAllText(Path.Combine(test, "open-url.txt"), url)
                 : Native.Open;
             var testData = Environment.GetEnvironmentVariable("NOVEL_STUDIO_SPEAKER_DATA");
-            Services = new Services(new Dpapi(), new Pc(), _processes, new Downloader(_http), Sources.Public,
+            var pc = new Pc();
+            Services = new Services(new Dpapi(), pc, _processes, new Downloader(_http), Sources.Public,
                 open, on => installation.Autostart = on, address => new AppClient(address), new Display())
             {
                 WorkerFolder = overridden,
                 PrepareFolder = folder =>
                 {
                     if (folder.Equals(folders.Data, StringComparison.OrdinalIgnoreCase)) Directory.CreateDirectory(folder);
-                    else Drives.Protect(folder);
+                    else FolderRules.Protect(folder);
                 },
+                Folders = FolderRules.Windows(folders.Install),
                 // a test puts nothing at the top of a real drive
-                LargeFolder = testData is null ? Drives.LargeFolder : (data, root) => Path.Combine(data, "drive-" + root[0]),
+                Suggest = testData is null ? () => FolderRules.Suggest(pc.Drives()) : () => Path.Combine(testData, "drive"),
+                AutostartOn = () => installation.Autostart,
             };
         }
 

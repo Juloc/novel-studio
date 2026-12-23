@@ -22,56 +22,73 @@ internal static class Pictures
         app.Quit();
     });
 
+    private static (string Name, View View)[] States(Texts t)
+    {
+        const long G = 1_000_000_000;
+        var plan = new FolderPlan(@"E:\Novel Studio Stimmen", 239L << 30, 465L << 30, FolderRefusal.None, true);
+        SetupProgress Setup(long libraries, long install, long models, int percent, long? speed, int? left, string now, bool installing = false) =>
+            new(installing ? "models" : "libraries", 0, 0, new Parts(new(libraries, 3_100_000_000), new(install, 53), new(models, 10_700_000_000)), percent, speed, left, now, installing);
+        var next = new NowChapter[] { new("Der kleine Leuchtturm", "13", 0, 188) };
+        var work = new Work(new Speaking("Der kleine Leuchtturm", "12", 48, 212, 14), next, @"E:\Novel Studio Stimmen", 14 * G, true, true);
+        var idle = work with { Chapter = null, Next = [] };
+        View Working(ViewKind kind, Work w) => View.Of(t, kind) with { Work = w };
+        return
+        [
+            ("01-adresse-fehlt", View.Of(t, ViewKind.Address)),
+            ("02-verbinden", View.Of(t, ViewKind.Start) with { Address = "https://novel.example.com" }),
+            ("03-wartet-auf-browser", View.Of(t, ViewKind.Browser)),
+            ("04-ordner", View.Of(t, ViewKind.Folder) with { Plan = plan }),
+            ("05-ordner-abgelehnt", View.Of(t, ViewKind.Folder) with { Plan = plan with { Path = @"E:\Voll", Free = 5L << 30, Refusal = FolderRefusal.TooSmall } }),
+            ("06-einrichten-laden", View.Of(t, ViewKind.Setup) with { Setup = Setup(1_900_000_000, 0, 0, 12, 64_000_000, 780, "torch-2.9.1+cu128") }),
+            ("07-einrichten-einbauen-und-stimmen", View.Of(t, ViewKind.Setup) with { Setup = Setup(3_100_000_000, 19, 4_200_000_000, 47, 68_000_000, 180, "transformers", true) }),
+            ("08-einrichten-pausiert", View.Of(t, ViewKind.Paused, t.SetupPausedSentence) with { Setup = Setup(3_100_000_000, 53, 4_200_000_000, 52, null, null, "") }),
+            ("09-bereit", Working(ViewKind.Ready, idle)),
+            ("10-spricht", Working(ViewKind.Speaking, work)),
+            ("11-spricht-ohne-now", Working(ViewKind.Speaking, idle)),
+            ("12-wartet-auf-speicher", Working(ViewKind.Waiting, idle)),
+            ("13-spiel-geht-vor", Working(ViewKind.Game, idle)),
+            ("14-pausiert", Working(ViewKind.Paused, idle)),
+            ("15-nicht-erreichbar", Working(ViewKind.Offline, idle)),
+            ("16-getrennt", View.Of(t, ViewKind.Start, t.RefusedSentence) with { Address = "https://novel.example.com" }),
+            ("17-keine-grafikkarte", View.Problem(t, ProblemException.NoCard)),
+            ("18-zu-wenig-platz", View.Problem(t, ProblemException.DiskFull, false, "E:")),
+            ("19-herunterladen-abgebrochen", View.Problem(t, ProblemException.DownloadFailed)),
+            ("20-einrichten-fehlgeschlagen", View.Problem(t, ProblemException.InstallFailed)),
+            ("21-windows-baustein-fehlt", View.Problem(t, ProblemException.InstallFailed, true)),
+            ("22-sprechen-abgebrochen", View.Problem(t, ProblemException.WorkerStopped)),
+            ("23-ordner-nicht-da", View.DriveGone(t, "E:")),
+            ("24-verschieben", View.Of(t, ViewKind.Moving) with { Fraction = 0.43 }),
+        ];
+    }
+
     private static async Task AllAsync(string folder)
     {
         Directory.CreateDirectory(folder);
         foreach (var german in new[] { true, false })
         {
             var t = new Texts(german);
-            var (items, chosen) = Drives.Offer(t, [new(@"C:\", 126L << 30), new(@"D:\", 12L << 30), new(@"E:\", 239L << 30)]);
-            var states = new (string Name, View View)[]
-            {
-                ("01-adresse-fehlt", View.Of(t, ViewKind.Address)),
-                ("02-start", View.Of(t, ViewKind.Start)),
-                ("03-wartet-auf-browser", View.Of(t, ViewKind.Browser)),
-                ("04-laufwerk", View.Of(t, ViewKind.Drive) with { Drives = items, Chosen = chosen }),
-                ("05-einrichten", View.Of(t, ViewKind.Setup, 0.43, t.SetupSentence(0.43, 8_500_000_000))),
-                ("06-bereit", View.Of(t, ViewKind.Ready)),
-                ("07-spricht", View.Of(t, ViewKind.Speaking)),
-                ("08-wartet-auf-speicher", View.Of(t, ViewKind.Waiting)),
-                ("09-spiel-geht-vor", View.Of(t, ViewKind.Game)),
-                ("10-pausiert", View.Of(t, ViewKind.Paused)),
-                ("11-nicht-erreichbar", View.Of(t, ViewKind.Offline)),
-                ("12-getrennt", View.Of(t, ViewKind.Start, sentence: t.RefusedSentence)),
-                ("13-keine-grafikkarte", View.Problem(t, ProblemException.NoCard)),
-                ("14-zu-wenig-platz", View.Problem(t, ProblemException.DiskFull)),
-                ("15-herunterladen-abgebrochen", View.Problem(t, ProblemException.DownloadFailed)),
-                ("16-einrichten-fehlgeschlagen", View.Problem(t, ProblemException.InstallFailed)),
-                ("17-windows-baustein-fehlt", View.Problem(t, ProblemException.InstallFailed, true)),
-                ("18-sprechen-abgebrochen", View.Problem(t, ProblemException.WorkerStopped)),
-                ("19-laufwerk-fehlt", View.DriveGone(t, "E:")),
-            };
-            foreach (var (name, view) in states)
+            foreach (var (name, view) in States(t))
                 foreach (var dark in new[] { false, true })
                 {
                     var file = $"{name}-{(dark ? "dunkel" : "hell")}";
                     if (german) await PictureAsync(folder, file, t, view, dark, false);
-                    else if (name is "02-start" or "04-laufwerk" or "05-einrichten" or "09-spiel-geht-vor") await PictureAsync(folder, file + "-en", t, view, dark, false);
+                    else if (name is "02-verbinden" or "04-ordner" or "07-einrichten-einbauen-und-stimmen" or "10-spricht") await PictureAsync(folder, file + "-en", t, view, dark, false);
                 }
             if (!german) continue;
             foreach (var dark in new[] { false, true })
-                await PictureAsync(folder, $"02-start-{(dark ? "dunkel" : "hell")}-mit-fokus", t, states[1].View, dark, true);
+                await PictureAsync(folder, $"02-verbinden-{(dark ? "dunkel" : "hell")}-mit-fokus", t, States(t)[1].View, dark, true);
         }
     }
 
     private static async Task PictureAsync(string folder, string name, Texts texts, View view, bool dark, bool focus)
     {
-        var window = new MainWindow(texts) { RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light, ShowInTaskbar = false, Topmost = true };
+        var window = new MainWindow(texts) { RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light, ShowInTaskbar = false };
         window.Show(view);
         window.Show();
-        if (view.AsksAddress) window.TypeAddress("studio.example.com");
+        window.Show(view);
+        if (name.StartsWith("07-", StringComparison.Ordinal)) window.ShowDetails();
         if (focus) window.FocusButton();
-        await Task.Delay(500);
+        await Task.Delay(700);
         // the window as Windows draws it, with its title bar
         using (var whole = Grab(window.TryGetPlatformHandle()!.Handle)) whole.Save(Path.Combine(folder, name + ".png"), PngBitmapEncoderOptions.Default);
         // and the inside drawn at 150 and 200 %

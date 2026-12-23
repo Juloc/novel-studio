@@ -104,7 +104,8 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
         var actions = new List<IComponent>();
         if (_canWrite && chapter.PlaySeconds is not null) actions.Add(new LinkButton(here + "/edit", "chapter.improve", ButtonKind.Primary) { IconName = Ic.Edit });
         actions.Add(new LinkButton("/stories/" + chapter.Story + "/voices", "voices.title", ButtonKind.Quiet) { IconName = "volume" });
-        if (_canWrite) actions.Add(new LinkButton(here + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash });
+        // a plain key, not a red one: base puts every red action behind the three dots, and this one only leads to the question
+        if (_canWrite) actions.Add(new LinkButton(here + "/delete", "common.delete", ButtonKind.Quiet) { IconName = Ic.Trash });
         page.Add(new ActionBar(null, null, [.. actions]));
     }
 

@@ -199,8 +199,12 @@ internal static class Program
         {
             Log = new Log(folders.Logs);
             var overridden = Environment.GetEnvironmentVariable("NOVEL_STUDIO_SPEAKER_DATA") is not null ? Environment.GetEnvironmentVariable("NOVEL_STUDIO_SPEAKER_WORKER") : null;
+            // a test has no browser of its own to hand the address to: it is written down instead
+            Action<string> open = Environment.GetEnvironmentVariable("NOVEL_STUDIO_SPEAKER_DATA") is { } test
+                ? url => File.WriteAllText(Path.Combine(test, "open-url.txt"), url)
+                : Native.Open;
             Services = new Services(new UserProtector(), new Pc(), _processes, new Downloader(_http), Sources.Public,
-                Native.Open, on => installation.Autostart = on, address => new AppClient(address)) { WorkerFolder = overridden };
+                open, on => installation.Autostart = on, address => new AppClient(address)) { WorkerFolder = overridden };
         }
 
         public Services Services { get; }

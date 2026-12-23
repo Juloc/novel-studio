@@ -9,6 +9,9 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>NovelStudioSpeaker</AssemblyName>
     <Product>Novel Studio</Product>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- the window is written by hand; no designer stores properties of its controls -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../NovelStudioSpeaker.Core/NovelStudioSpeaker.Core.csproj" />

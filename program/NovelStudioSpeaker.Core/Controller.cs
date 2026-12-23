@@ -8,6 +8,8 @@ public sealed record Services(IProtector Protector, IMachine Machine, IProcesses
 {
     public TimeProvider Clock { get; init; } = TimeProvider.System;
     public Func<TimeSpan, CancellationToken, Task> Wait { get; init; } = Task.Delay;
+    /// <summary>A worker folder of a test instead of the one the program carries.</summary>
+    public string? WorkerFolder { get; init; }
 }
 
 /// <summary>
@@ -90,11 +92,7 @@ public sealed class Controller
             case ViewAction.Cancel: Cancel(); Show(View.Of(_texts, ViewKind.Start)); break;
             case ViewAction.Pause: Pause(); break;
             case ViewAction.Resume:
-            case ViewAction.Retry:
-                Settings.Paused = false;
-                Save();
-                Start();
-                break;
+            case ViewAction.Retry: Resume(); break;
             case ViewAction.Open: if (Settings.Address is { } open) _services.OpenBrowser(open); break;
         }
     }
@@ -124,6 +122,13 @@ public sealed class Controller
             _log.Write("connected");
             Work(key!);
         }, View.Of(_texts, ViewKind.Browser));
+    }
+
+    public void Resume()
+    {
+        Settings.Paused = false;
+        Save();
+        Start();
     }
 
     public void Pause()
@@ -237,7 +242,7 @@ public sealed class Controller
     {
         try
         {
-            var workerFolder = WorkerFiles.Write(_folders, _version);
+            var workerFolder = _services.WorkerFolder ?? WorkerFiles.Write(_folders, _version);
             var setup = new Setup(_folders, workerFolder, _services.Machine, _services.Processes, _services.Downloader, _services.Sources, _log);
             if (!setup.Done)
             {

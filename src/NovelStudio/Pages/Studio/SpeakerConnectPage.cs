@@ -80,8 +80,8 @@ public sealed partial class SpeakerConnectPage(GrantConnect grant, DenyConnect d
             ? [Notice.Warn("speaker.connect.bad")]
             :
             [
-                new El(Tag.H2, new T("speaker.connect.question")).Class("ct"),
-                new El(Tag.P, new El(Tag.Strong, new Text(PcName(_request.GivenName!)))),
+                new El(Tag.P, new El(Tag.Strong, new T("speaker.connect.question"))),
+                new El(Tag.P, new Text(PcName(_request.GivenName!))),
                 new Muted("speaker.connect.text"),
                 new Form(_here,
                     new Button("speaker.connect.allow", ButtonKind.Primary) { Name = "do", Value = "allow", Wide = true },

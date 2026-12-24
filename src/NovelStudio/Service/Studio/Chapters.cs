@@ -145,6 +145,12 @@ public sealed record ChapterView(Guid Id, Guid Story, string StoryTitle, int Num
     /// <summary>The text is the translation and the original is kept.</summary>
     public bool HasOriginal { get; init; }
 
+    /// <summary>The first lines of a translated chapter without an audio play, to judge the translation; empty otherwise (<see cref="StoryText.Preview"/>).</summary>
+    public IReadOnlyList<string> Preview { get; init; } = [];
+
+    /// <summary>The text holds more than <see cref="Preview"/> shows.</summary>
+    public bool PreviewCut { get; init; }
+
     /// <summary>"Translate with Claude" is offered and allowed: the PC translated or translates it, and no job is working on it.</summary>
     public bool CanUseClaude => TranslateBy == Words.ByPc && State is not (Words.Splitting or Words.Figures or Words.Labelling)
         && (HasOriginal || State == Words.Translating || (State == Words.Failed && Error == TranslateJob.Failure));
@@ -179,14 +185,15 @@ public sealed class ReadChapter(TimeProvider clock, SettingRules rules) : Servic
               (count(p.id) filter (where g.number > 0))::int,
               exists (select 1 from instance_settings i where i.key = 'ai.order_calls' and i.value::text <> '0'),
               c.source_lines, (select count(*)::int from jsonb_object_keys(c.translated)), s.language,
-              case when c.source is null and (c.labelled or c.state = 'failed') then left(c.body, $5) else '' end, c.figures_listed, c.translate_by, c.source is not null
+              case when c.source is null and (c.labelled or c.state = 'failed') then left(c.body, $5) else '' end, c.figures_listed, c.translate_by, c.source is not null,
+              case when c.source is not null and c.state <> 'translating' and c.play_id is null then left(c.body, $6) else '' end
             from chapters c join stories s on s.id = c.story_id
             left join pieces p on p.chapter_id = c.id left join figures g on g.id = p.figure_id left join sounds n on n.story_id = s.id and n.hash = p.sound left join plays y on y.id = c.play_id
             where c.id = $2 and s.user_id = $1 group by c.id, s.id
-            """, static r => new ChapterView(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetString(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7), r.IsDBNull(8) ? null : r.GetString(8),
+            """, static r => WithPreview(r.GetString(30), new ChapterView(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetString(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7), r.IsDBNull(8) ? null : r.GetString(8),
                 r.GetInt32(9), r.GetInt32(10), r.GetInt32(11), r.GetInt32(12), r.IsDBNull(13) ? null : r.GetDouble(13),
                 r.GetInt32(14), r.GetInt32(15), r.GetInt32(16), r.GetInt32(17), r.IsDBNull(18) ? null : r.GetFieldValue<DateTimeOffset>(18), r.GetBoolean(19), r.GetBoolean(20), r.GetInt32(21), r.GetBoolean(22),
-                r.GetInt32(23), r.GetInt32(24), r.GetString(25), SourceLanguage.Differs(r.GetString(26), r.GetString(25))) { Listed = r.GetBoolean(27), TranslateBy = r.IsDBNull(28) ? null : r.GetString(28), HasOriginal = r.GetBoolean(29) }, c.UserId, c.In, now, now - Lately, SourceLanguage.Sample);
+                r.GetInt32(23), r.GetInt32(24), r.GetString(25), SourceLanguage.Differs(r.GetString(26), r.GetString(25))) { Listed = r.GetBoolean(27), TranslateBy = r.IsDBNull(28) ? null : r.GetString(28), HasOriginal = r.GetBoolean(29) }), c.UserId, c.In, now, now - Lately, SourceLanguage.Sample, StoryText.PreviewRead);
         var figures = batch.Add("""
             select f.id, f.name, f.sex, f.age, f.role, x.fresh, x.mentions, f.by_hand from chapter_figures x join figures f on f.id = x.figure_id join chapters c on c.id = x.chapter_id join stories s on s.id = c.story_id
             where c.id = $1 and s.user_id = $2 order by f.number
@@ -196,6 +203,12 @@ public sealed class ReadChapter(TimeProvider clock, SettingRules rules) : Servic
         if (found.Items.Count != 1) return Error.NotFound();
         var waits = SettingsRead.Declared(own, rules, SettingScope.Person).GetValueOrDefault(Words.WaitSetting) != "false";
         return found.Items[0] with { Figures = figures.Items, Waits = waits };
+    }
+
+    private static ChapterView WithPreview(string start, ChapterView chapter)
+    {
+        var (lines, cut) = StoryText.Preview(start);
+        return chapter with { Preview = lines, PreviewCut = cut };
     }
 }
 
@@ -227,5 +240,81 @@ public sealed class ReadPieces : Service<PiecesQuery, IReadOnlyList<PieceView>>
             c.Ct, c.UserId, c.In.Chapter, c.In.After, Math.Clamp(c.In.Limit, 1, 200), c.In.Unsure);
         if (rows.Count == 0) return Error.NotFound();
         return rows.OfType<PieceView>().ToList();
+    }
+}
+
+/// <summary>A translated text as the chapter's page shows it: its lines that hold something, a very long one cut at a space.</summary>
+public static class StoryText
+{
+    public const int PreviewLines = 6, PreviewLine = 600, PreviewRead = 8_000;
+
+    /// <summary>The longest paragraph and the most one page of the whole text holds (the page keeps its budget of 100 kB also when every character is encoded).</summary>
+    public const int Longest = 4_000, PageChars = 12_000, PageLines = 200;
+
+    private static IEnumerable<string> Lines(string text, int longest)
+    {
+        foreach (var line in text.Split('\n'))
+        {
+            var rest = line.Trim();
+            while (rest.Length > longest)
+            {
+                var at = rest.LastIndexOf(' ', longest);
+                if (at < longest / 2) at = char.IsHighSurrogate(rest[longest - 1]) ? longest - 1 : longest;
+                yield return rest[..at].TrimEnd();
+                rest = rest[at..].TrimStart();
+            }
+            if (rest.Length > 0) yield return rest;
+        }
+    }
+
+    /// <summary>The first lines of <paramref name="start"/>, the beginning of the text, and whether the text holds more.</summary>
+    public static (IReadOnlyList<string> Lines, bool Cut) Preview(string start)
+    {
+        var all = Lines(start, int.MaxValue).Take(PreviewLines + 1).ToList();
+        var cut = all.Count > PreviewLines || start.Length >= PreviewRead;
+        var lines = all.Take(PreviewLines).Select(line =>
+        {
+            if (line.Length <= PreviewLine) return line;
+            cut = true;
+            return Lines(line, PreviewLine).First() + " …";
+        }).ToList();
+        return (lines, cut);
+    }
+
+    /// <summary>One page of the whole text from the line <paramref name="after"/> on, and where the next page starts (null: this was the last).</summary>
+    public static (IReadOnlyList<string> Lines, int? Next) Page(string text, int after)
+    {
+        var page = new List<string>();
+        var (at, size) = (0, 0);
+        foreach (var line in Lines(text, Longest))
+        {
+            if (at++ < after) continue;
+            if (page.Count > 0 && (page.Count == PageLines || size + line.Length > PageChars)) return (page, after + page.Count);
+            page.Add(line);
+            size += line.Length;
+        }
+        return (page, null);
+    }
+}
+
+public sealed record TextQuery(Guid Chapter, int After = 0);
+
+public sealed record TextPage(IReadOnlyList<string> Lines, int? Next);
+
+/// <summary>The whole translated text of a chapter, one bounded page at a time; only for its owner, and only once the translation is done.</summary>
+[NoTool("the studio is worked by its pages")]
+public sealed class ReadTranslatedText : Service<TextQuery, TextPage>
+{
+    public override ServiceInfo Info => new(Op.Read, Words.ReadPermission);
+
+    protected override async ValueTask<Result<TextPage>> Run(Call<TextQuery> c)
+    {
+        var found = await c.Sql.QueryAsync("""
+            select c.body from chapters c join stories s on s.id = c.story_id
+            where c.id = $1 and s.user_id = $2 and c.source is not null and c.state <> 'translating'
+            """, static r => r.GetString(0), c.Ct, c.In.Chapter, c.UserId);
+        if (found.Count == 0) return Error.NotFound();
+        var (lines, next) = StoryText.Page(found[0], Math.Max(0, c.In.After));
+        return new TextPage(lines, next);
     }
 }

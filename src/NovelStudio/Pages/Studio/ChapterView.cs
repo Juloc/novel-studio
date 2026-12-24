@@ -96,6 +96,33 @@ internal static class Translation
     }
 }
 
+/// <summary>
+/// The translated text of a chapter that has no audio play yet, so it can be judged before the PC speaks: its first lines, and the whole text in place. The button is a plain link to the text's own page;
+/// with script ChapterPage.js puts the part (in the template, so nothing is asked before) here instead.
+/// </summary>
+internal static class TranslatedText
+{
+    public const string Id = "translated-text";
+
+    private static readonly Attr Preview = Attr.Data("preview");
+
+    public static string Address(Guid chapter) => "/parts/chapters/" + chapter + "/text";
+
+    public static IComponent? Of(ChapterView chapter)
+    {
+        if (chapter.PlaySeconds is not null || chapter.Preview.Count == 0) return null;
+        List<IComponent> start = [.. Paragraphs(chapter.Preview)];
+        if (!chapter.PreviewCut) return new Card("translate.text_title", new El(Tag.Div, [.. start]).Class("stack")) { Id = Id };
+        start.Add(new El(Tag.Div, new LinkButton(Address(chapter.Id) + "?open=1", "translate.show_all", ButtonKind.Tonal) { IconName = Ic.Down }).Class("cluster"));
+        return new Card("translate.text_title",
+            new El(Tag.Div, [.. start]).Class("stack").Set(Preview, ""),
+            new El(Tag.Template, new Deferred(Address(chapter.Id), 400) { Uses = ["c/Pager.js"] })) { Id = Id };
+    }
+
+    // the base's text of data: written encoded, wraps long words; never cut here (the lines are cut before)
+    public static IEnumerable<IComponent> Paragraphs(IEnumerable<string> lines) => lines.Select(IComponent (line) => new MoreText(line) { MinLength = int.MaxValue });
+}
+
 /// <summary>What the live region of a chapter's page holds: the progress, while it runs what was translated and, from the end of the figures step on, the figures.</summary>
 internal static class ChapterLive
 {
@@ -104,6 +131,7 @@ internal static class ChapterLive
         var parts = new List<IComponent> { Progress.Of(chapter, now) };
         if (Show.Running(chapter.State))
         {
+            if (TranslatedText.Of(chapter) is { } text) parts.Add(text);
             if (Translation.Of(chapter, canWrite) is { } translation) parts.Add(translation);
             if (chapter.Listed) parts.Add(FigureCheck.Of(chapter, canWrite, form));
         }

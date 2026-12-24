@@ -97,6 +97,7 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
                 new El(Tag.Div, new PostButton(here, "translate.button_" + chapter.Language) { Kind = ButtonKind.Primary, Mini = false, IconName = "spark", Fields = [("do", "translate")] }).Class("cluster")).Class("stack")));
         if (chapter.PlaySeconds is null)
         {
+            if (!Show.Running(chapter.State) && TranslatedText.Of(chapter) is { } text) page.Add(text);
             if (!Show.Running(chapter.State) && Translation.Of(chapter, _canWrite) is { } translation) page.Add(translation);
             AiNotice(page, here);
         }
@@ -130,6 +131,9 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
             h.Use("kit.js");
             h.Use("c/DialogHost.js");
             h.Use("c/AutoSave.js");
+            // the translated text that may arrive with the region: its whole text is a part with a pager
+            h.Use("c/Deferred.js");
+            h.Use("c/Pager.js");
         }
     }
 
@@ -174,4 +178,40 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
 
     // speech and thought are shown as such; the marks of the text are not part of what is spoken
     internal static string Spoken(PieceView piece) => piece.Kind switch { Words.Speech => "„" + piece.Text + "“", Words.Thought => "‚" + piece.Text + "‘", _ => piece.Text };
+}
+
+/// <summary>
+/// The whole translated text, asked when the person opens it, in bounded pages (the base's pager asks the next). <c>open=1</c> is the plain link of a page without script: the same text with a way back.
+/// </summary>
+[Part("/parts/chapters/{id:guid}/text", Words.ReadPermission)]
+public sealed class ChapterTextPart(ReadTranslatedText read) : Part
+{
+    private TextPage _text = null!;
+    private Guid _id;
+    private int _after;
+    private bool _alone;
+
+    public override string? TitleKey => "translate.text_title";
+
+    public override async ValueTask Load(PageContext c)
+    {
+        _id = c.RouteGuid("id") ?? Guid.Empty;
+        _after = Math.Max(0, c.QueryInt("after") ?? 0);
+        _alone = c.QueryFlag("open") == true;
+        var result = await c.Run(read, new TextQuery(_id, _after));
+        if (!result.Ok) { c.Fail(result.Error!); return; }
+        _text = result.Value;
+    }
+
+    public override IComponent Define()
+    {
+        var lines = TranslatedText.Paragraphs(_text.Lines);
+        var next = _text.Next is { } from ? TranslatedText.Address(_id) + "?after=" + from.ToString(CultureInfo.InvariantCulture) : null;
+        var pager = new Pager(next is null ? null : _alone ? next + "&open=1" : next) { Part = next };
+        // a following page: its lines and the next pager side by side, the pager of the base moves them into the first one's list
+        if (_after > 0 && !_alone) return new El(Tag.Div, [.. lines, pager]);
+        var parts = new List<IComponent> { new El(Tag.Div, [.. lines]).Class("stack"), pager };
+        if (_alone) parts.Add(new El(Tag.Div, new LinkButton("/chapters/" + _id, "common.back", ButtonKind.Quiet) { IconName = Ic.Left }).Class("cluster"));
+        return new El(Tag.Div, [.. parts]).Class("stack");
+    }
 }

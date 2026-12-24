@@ -6,6 +6,12 @@ namespace NovelStudio.Studio;
 /// <summary>A calm clip the worker made, as the choice needs it.</summary>
 public sealed record ClipResult(int Seed, double Seconds, double Pitch, bool Cut, double Words);
 
+/// <summary>What happens to a mood of a figure: a clip speaks it, another round of clips is made, or the calm clip stands in.</summary>
+public enum MoodStep { Clip, Round, Calm }
+
+/// <param name="Seed">The chosen clip; only with <see cref="MoodStep.Clip"/>.</param>
+public sealed record MoodChoice(MoodStep Step, int Seed = 0);
+
 /// <summary>Voice descriptions, clip sentences, the choice of the calm clip and the hashes of everything that is made (PIPELINE "4. Voices", "5. Speak", "6. Mix"). Pure code.</summary>
 public static class Voices
 {
@@ -15,6 +21,15 @@ public static class Voices
     public const int SeedCount = 4, LinesPerTask = 5;
 
     public const string NarratorName = "Narrator";
+
+    // each clip of a mood is invented anew: three at a time, three times at most, so a figure costs no more than nine clips a mood
+    public const int MoodRounds = 3, MoodSeedsPerRound = 3, MoodClips = MoodRounds * MoodSeedsPerRound;
+
+    // a mood clip is the same person only near the pitch of the calm voice: a feeling may raise it by half or lower it by about a third (105 Hz calm and 360 Hz angry is another person)
+    public const double MoodLowest = 0.7, MoodHighest = 1.5;
+
+    // after the last round a little more is taken, rather than losing the mood
+    public const double LastLowest = 0.6, LastHighest = 1.7;
 
     // the wordings were picked by ear; the pitches of the choice below fit them
     public static string NarratorVoice(string language) => "A middle-aged male audiobook narrator. Warm, clear baritone voice, measured pace, precise articulation. " + Native(language);
@@ -94,6 +109,45 @@ public static class Voices
         return [.. Enumerable.Range(0, SeedCount).Select(i => (int)(BitConverter.ToUInt32(bytes, i * 4) % 1_000_000) + 1)];
     }
 
+    /// <summary>
+    /// The seeds of one round (1 to <see cref="MoodRounds"/>) of a mood clip, the same every time and all different. Round 1 begins with the chosen seed of the figure; no other is a seed of a calm clip.
+    /// </summary>
+    public static int[] MoodSeeds(Guid figure, string voice, int chosen, string mood, int round)
+    {
+        var taken = new HashSet<int>(Seeds(figure, voice)) { chosen };
+        var made = new List<int>();
+        for (var i = 0; made.Count < round * MoodSeedsPerRound - 1; i++)
+        {
+            var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(figure.ToString("N") + "\n" + voice + "\n" + mood + "\n" + i));
+            var seed = (int)(BitConverter.ToUInt32(bytes, 0) % 1_000_000) + 1;
+            if (taken.Add(seed)) made.Add(seed);
+        }
+        made.Insert(0, chosen);
+        return [.. made.Skip((round - 1) * MoodSeedsPerRound).Take(MoodSeedsPerRound)];
+    }
+
+    /// <summary>
+    /// The clip of a mood, out of the clips made so far: whole, right, of plausible length and near the pitch of the calm clip, the closest one. Without one another round is made; after the last round a clip a little
+    /// further off will do, and else the calm clip speaks this mood: the same person matters more than the mood.
+    /// </summary>
+    /// <param name="calmPitch">The pitch of the chosen calm clip; 0 when it could not be measured, then pitch says nothing.</param>
+    public static MoodChoice ChooseMood(IReadOnlyList<ClipResult> clips, double calmPitch, string text, string mood)
+    {
+        double Off(ClipResult c) => calmPitch > 0 ? Math.Abs(c.Pitch - calmPitch) : 0;
+        bool Near(ClipResult c, double lowest, double highest) =>
+            calmPitch <= 0 || (mood == "whisper" && c.Pitch <= 0) || (c.Pitch >= calmPitch * lowest && c.Pitch <= calmPitch * highest);
+        IEnumerable<ClipResult> Usable(double lowest, double highest) => clips.Where(c => !c.Cut && c.Words >= 0.9 && Near(c, lowest, highest));
+
+        var passing = Usable(MoodLowest, MoodHighest).Where(c => Plausible(c, text)).OrderBy(Off).ThenBy(c => c.Seed).FirstOrDefault();
+        if (passing is not null) return new(MoodStep.Clip, passing.Seed);
+        if (clips.Count < MoodClips) return new(MoodStep.Round);
+        var last = Usable(LastLowest, LastHighest).OrderBy(c => Plausible(c, text) ? 0 : 1).ThenBy(Off).ThenBy(c => c.Seed).FirstOrDefault();
+        return last is null ? new(MoodStep.Calm) : new(MoodStep.Clip, last.Seed);
+    }
+
+    // about 14 characters a second
+    private static bool Plausible(ClipResult clip, string text) => clip.Seconds >= text.Length / 14.0 * 0.5 && clip.Seconds <= text.Length / 14.0 * 2;
+
     /// <summary>The pitch in Hz that sex and age suggest.</summary>
     public static double Pitch(string sex, string age) => (sex, age) switch
     {
@@ -110,12 +164,11 @@ public static class Voices
     /// <summary>Not cut off, words right, length plausible, then the closest pitch. When none passes, the one with the fewest faults.</summary>
     public static ClipResult Choose(IReadOnlyList<ClipResult> clips, string sex, string age, string text)
     {
-        var expected = text.Length / 14.0;                // about 14 characters a second
         var target = Pitch(sex, age);
         return clips
             .OrderBy(c => c.Cut ? 1 : 0)
             .ThenBy(c => c.Words >= 0.9 ? 0 : 1)
-            .ThenBy(c => c.Seconds >= expected * 0.5 && c.Seconds <= expected * 2 ? 0 : 1)
+            .ThenBy(c => Plausible(c, text) ? 0 : 1)
             .ThenByDescending(c => c.Words >= 0.9 ? 1 : c.Words)
             .ThenBy(c => Math.Abs(c.Pitch - target))
             .ThenBy(c => c.Seed)

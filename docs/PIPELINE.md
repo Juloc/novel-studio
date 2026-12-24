@@ -88,7 +88,7 @@ The calls run in an AI order of base (`AiOrders`; after a wait at new figures a 
 ### 4. Voices
 - A voice is a description in English, made from what the AI said about the figure in a fixed sentence of strong words (the old woman, the girl of seventeen and the narrator in the wording picked by ear) that names the language of the story, and a seed. "Not ..." is not used (it did not help in the tests), and neither are words of the AI about pitch and age, which the sentence already says.
 - For a new figure the worker makes the calm clip with 4 seeds (made from the figure and its description, so a run again is the same). Code picks: not cut off, words right, length plausible, then the pitch closest to what sex and age suggest. The others stay as choices for the editor.
-- The clips of other moods are made with the chosen seed when a piece needs them.
+- A clip of another mood is made when a piece needs it, and it has to sound like the same person as the calm clip (each clip is invented anew by the model). Round 1 makes the chosen seed and 2 more; only while no clip passes, rounds 2 and 3 make 3 more each. A clip passes when it is not cut off, has its words (0.9), has a plausible length and a pitch between 0.7 and 1.5 times the calm pitch (the pitch rule is skipped when the calm pitch could not be measured, and for a whisper without pitch); the pitch closest to the calm one wins, then the lower seed. After 3 rounds without one, the best that is not cut off, has its words and is between 0.6 and 1.7 times will do; else the calm clip speaks this mood, with the calm sentence. Nothing is chosen while clips of the mood are still being made.
 - A voice is kept for the whole story: the next chapter uses the same clips.
 
 ### 5. Speak
@@ -102,7 +102,7 @@ Code decides the pauses: 250 ms between pieces of a paragraph, 550 ms between pa
 
 | The person changes | Made again |
 |---|---|
-| speaker or mood of a piece | this sound (and a clip if the mood is new), mix |
+| speaker or mood of a piece | this sound (and clips if the mood is new), mix |
 | the spoken text of a piece | this sound, mix |
 | "again" for a piece | this sound with the next roll, mix |
 | the voice of a figure | its clips, its sounds, mix |

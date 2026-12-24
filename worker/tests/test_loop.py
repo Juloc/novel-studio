@@ -153,6 +153,18 @@ class Tasks(LoopCase):
                                delta=0.01)
         self.assertEqual(sum(1 for m, p in self.fake.calls if m == "GET"), 1)  # fetched once
 
+    def test_a_feeling_keeps_the_voice_of_the_speaker(self):
+        for task, mood in (("s", "sad"), ("a", "angry"), ("f", "afraid")):
+            self.fake.add_task(task, "clip", {"language": "de", "description": "A man.", "mood": mood,
+                                              "text": "Hallo", "seeds": [1]})
+        voices = Voices()
+        runner = self.runner(voices)
+        for _ in range(3):
+            runner.one()
+        self.assertEqual(len(voices.calls), 3)
+        for _, _, instruct in voices.calls:
+            self.assertTrue(instruct.endswith("at the speaker's own natural pitch."), instruct)
+
     def test_bad_input_fails_the_task(self):
         self.fake.add_task("b", "clip", {"language": "de"})
         self.fake.add_task("h", "mix", {"items": [{"id": "1", "sound": "../x", "pause": 0}]})

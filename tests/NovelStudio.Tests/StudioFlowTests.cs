@@ -63,6 +63,78 @@ public sealed class StudioFlowTests
     }
 
     [Fact]
+    public async Task A_mood_clip_that_sounds_like_another_person_is_made_again()
+    {
+        await using var kit = await StudioKit.StartAsync(new StandInAi());
+        // calm clips of nearly one pitch, so that one mood pitch fits every figure; every clip of the first round of a mood far too high
+        var rounds = new Dictionary<string, int>();
+        kit.ClipPitch = (input, i, _) =>
+        {
+            var mood = input.GetProperty("mood").GetString()!;
+            if (mood == Words.Calm) return 100.0 + i;
+            if (i == 0) rounds[mood + input.GetProperty("description").GetString()] = rounds.GetValueOrDefault(mood + input.GetProperty("description").GetString()) + 1;
+            return rounds[mood + input.GetProperty("description").GetString()] == 1 ? 480 : 110;
+        };
+        var chapter = await kit.CreateAsync();
+        await kit.RunJobsAsync();
+        await kit.WorkAsync();
+
+        Assert.Equal(Words.Done, (await kit.ReadAsync(chapter)).State);
+        var moods = MoodInputs(kit).GroupBy(Key).ToList();
+        Assert.NotEmpty(moods);
+        Assert.All(moods, m => Assert.Equal(2, m.Count()));
+        Assert.All(moods, m => Assert.Equal(6, m.SelectMany(Seeds).Distinct().Count()));
+        // the lines of a mood are spoken with the clip of that mood, so with its sentence
+        Assert.Contains(SpokenLines(kit), l => l.GetProperty("clipText").GetString() == Voices.ClipText("de", "glad"));
+    }
+
+    [Fact]
+    public async Task Where_no_mood_clip_is_the_same_person_the_calm_clip_speaks_and_the_chapter_is_finished()
+    {
+        await using var kit = await StudioKit.StartAsync(new StandInAi());
+        kit.ClipPitch = (input, i, _) => input.GetProperty("mood").GetString() == Words.Calm ? 100.0 + 40 * i : 480;
+        var chapter = await kit.CreateAsync();
+        await kit.RunJobsAsync();
+        await kit.WorkAsync();
+
+        Assert.Equal(Words.Done, (await kit.ReadAsync(chapter)).State);
+        Assert.All(MoodInputs(kit).GroupBy(Key), m => Assert.Equal((Voices.MoodRounds, Voices.MoodClips), (m.Count(), m.SelectMany(Seeds).Distinct().Count())));
+        Assert.All(SpokenLines(kit), l => Assert.Equal(Voices.ClipText("de", Words.Calm), l.GetProperty("clipText").GetString()));
+        var calm = await kit.SqlAsync<long>("select count(*) from voice_clips v join figures f on f.id = v.figure_id where v.mood = 'calm' and v.seed = f.seed and v.hash = any($1)",
+            (object)SpokenLines(kit).Select(l => l.GetProperty("clip").GetString()!).Distinct().ToArray());
+        Assert.Equal(SpokenLines(kit).Select(l => l.GetProperty("clip").GetString()).Distinct().Count(), (int)calm);
+        Assert.Empty(await kit.WorkAsync());
+    }
+
+    [Fact]
+    public async Task A_clip_of_the_chosen_seed_made_before_is_used_when_it_passes()
+    {
+        await using var kit = await StudioKit.StartAsync(new StandInAi());
+        var chapter = await kit.CreateAsync();
+        await kit.RunJobsAsync();
+        await kit.WorkAsync();
+        var story = (await kit.ReadAsync(chapter)).Story;
+        var mira = (await kit.AsAsync(kit.Owner.Token, kit.Service<ReadFigures>(), story)).Value.Single(f => f.Name == "Mira");
+
+        // what an earlier version made: one clip of this mood, with the chosen seed
+        var hash = Voices.ClipHash("de", mira.Voice, "sad", mira.Seed!.Value);
+        var file = kit.Service<StudioFiles>().Sound(story, hash);
+        await File.WriteAllBytesAsync(file, "fLaC"u8.ToArray(), TestContext.Current.CancellationToken);
+        await kit.SqlAsync("insert into sounds (story_id, hash, seconds, words, heard) values ($1, $2, 6, 1, '')", story, hash);
+        await kit.SqlAsync("insert into voice_clips (figure_id, hash, mood, seed, seconds, pitch, cut, words) values ($1, $2, 'sad', $3, 6, $4, false, 1)",
+            mira.Id, hash, mira.Seed.Value, mira.Seeds.Single(c => c.Seed == mira.Seed).Pitch);
+        var piece = (await kit.PiecesAsync(chapter))[1];
+
+        Assert.True((await kit.AsAsync(kit.Owner.Token, kit.Service<SetPiece>(), new PieceChange(piece.Id, Mood: "sad"))).Ok);
+        Assert.Equal(["speak", "mix"], await kit.WorkAsync());
+    }
+
+    private static IEnumerable<JsonElement> MoodInputs(StudioKit kit) => kit.Inputs.Where(i => i.TryGetProperty("mood", out var m) && m.GetString() != Words.Calm);
+    private static IEnumerable<JsonElement> SpokenLines(StudioKit kit) => kit.Inputs.Where(i => i.TryGetProperty("lines", out _)).SelectMany(i => i.GetProperty("lines").EnumerateArray());
+    private static (string, string) Key(JsonElement input) => (input.GetProperty("description").GetString()!, input.GetProperty("mood").GetString()!);
+    private static IEnumerable<int> Seeds(JsonElement input) => input.GetProperty("seeds").EnumerateArray().Select(s => s.GetInt32());
+
+    [Fact]
     public async Task With_the_AI_off_the_chapter_still_becomes_a_play_spoken_by_the_narrator()
     {
         await using var kit = await StudioKit.StartAsync();          // the real one: a new person has the AI off

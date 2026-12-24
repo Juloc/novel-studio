@@ -145,6 +145,56 @@ public sealed class StudioLogicTests
         Assert.Equal(2, Voices.Choose(clips[..2], "male", "adult", text).Seed);        // none passes: not cut wins
     }
 
+    private static readonly string Angry = Voices.ClipText("de", "angry");
+
+    private static ClipResult Mood(int seed, double pitch, bool cut = false, double words = 1, double times = 1) => new(seed, Angry.Length / 14.0 * times, pitch, cut, words);
+
+    private static MoodChoice Of(string mood, double calm, params ClipResult[] clips) => Voices.ChooseMood(clips, calm, Voices.ClipText("de", mood), mood);
+
+    [Fact]
+    public void A_mood_clip_is_near_the_pitch_of_the_calm_voice_and_the_closest_wins()
+    {
+        Assert.Equal(new(MoodStep.Clip, 3), Of("angry", 100, Mood(1, 145), Mood(2, 75), Mood(3, 120)));
+        Assert.Equal(new(MoodStep.Clip, 1), Of("angry", 100, Mood(2, 120), Mood(1, 80)));          // as close: the lower seed
+        Assert.Equal(new(MoodStep.Clip, 1), Of("angry", 100, Mood(1, 70), Mood(2, 151)));
+        Assert.Equal(new(MoodStep.Round), Of("angry", 100, Mood(1, 360), Mood(2, 69), Mood(3, 151)));
+        Assert.Equal(new(MoodStep.Round), Of("angry", 100, Mood(1, 100, cut: true), Mood(2, 100, words: 0.89), Mood(3, 100, times: 3)));
+        Assert.Equal(new(MoodStep.Round), Of("angry", 100, Mood(1, 0)));
+    }
+
+    [Fact]
+    public void Pitch_says_nothing_where_it_could_not_be_measured()
+    {
+        Assert.Equal(new(MoodStep.Clip, 1), Of("angry", 0, Mood(2, 100), Mood(1, 400)));
+        var text = Voices.ClipText("de", "whisper");
+        Assert.Equal(new(MoodStep.Clip, 1), Voices.ChooseMood([new(1, text.Length / 14.0, 0, false, 1)], 100, text, "whisper"));
+        // a voiced whisper near the calm pitch comes first
+        Assert.Equal(new(MoodStep.Clip, 2), Voices.ChooseMood([new(1, text.Length / 14.0, 0, false, 1), new(2, text.Length / 14.0, 110, false, 1)], 100, text, "whisper"));
+    }
+
+    [Fact]
+    public void After_three_rounds_a_clip_a_little_further_off_will_do_else_the_calm_one()
+    {
+        ClipResult[] Nine(params ClipResult[] some) => [.. some, .. Enumerable.Range(10, 9 - some.Length).Select(s => Mood(s, 400))];
+        Assert.Equal(new(MoodStep.Round), Of("angry", 100, Nine(Mood(1, 160))[..6]));
+        Assert.Equal(new(MoodStep.Clip, 2), Of("angry", 100, Nine(Mood(1, 170), Mood(2, 160), Mood(3, 59))));
+        Assert.Equal(new(MoodStep.Clip, 3), Of("angry", 100, Nine(Mood(1, 171), Mood(3, 60), Mood(2, 59))));
+        Assert.Equal(new(MoodStep.Calm), Of("angry", 100, Nine(Mood(1, 100, cut: true), Mood(2, 100, words: 0.5), Mood(3, 171))));
+    }
+
+    [Fact]
+    public void The_seeds_of_the_rounds_are_the_same_every_time_and_all_different()
+    {
+        var figure = Guid.NewGuid();
+        var calm = Voices.Seeds(figure, "a");
+        int[] All(string mood) => [.. Enumerable.Range(1, Voices.MoodRounds).SelectMany(r => Voices.MoodSeeds(figure, "a", calm[2], mood, r))];
+        var seeds = All("sad");
+        Assert.Equal(seeds, All("sad"));
+        Assert.Equal((9, 9, calm[2]), (seeds.Length, seeds.Distinct().Count(), seeds[0]));
+        Assert.Empty(seeds[1..].Intersect(calm));
+        Assert.NotEqual(seeds[1..], All("angry")[1..]);
+    }
+
     [Fact]
     public void A_sound_is_known_by_everything_that_made_it()
     {

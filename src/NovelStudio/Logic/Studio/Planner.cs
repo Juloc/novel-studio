@@ -54,33 +54,37 @@ internal static class Planner
         var narrator = figures.First(f => f.Number == 0);
         var language = head.Language;
 
-        // the clips this chapter needs: (figure, mood) with their hash, null while the figure has no voice yet
+        // the clips this chapter needs: (figure, mood)
         var needed = pieces.Select(p => (Figure: p.FigureId is { } f && byId.ContainsKey(f) ? f : narrator.Id, p.Mood)).Distinct().ToList();
-        var clipHash = new Dictionary<(Guid, string), string>();
-        foreach (var (id, mood) in needed)
-            if (byId[id].Seed is { } seed) clipHash[(id, mood)] = Voices.ClipHash(language, byId[id].Voice, mood, seed);
 
-        // what a clip task may still make: calm with the four seeds, any mood with the chosen one
+        // what a clip task may still make: calm with the four seeds, any mood with the seeds of every round
         var validClips = new HashSet<string>(StringComparer.Ordinal);
         foreach (var f in figures)
         {
             foreach (var s in Voices.Seeds(f.Id, f.Voice)) validClips.Add(Voices.ClipHash(language, f.Voice, Words.Calm, s));
             if (f.Seed is { } chosen)
-                foreach (var mood in Words.Moods) validClips.Add(Voices.ClipHash(language, f.Voice, mood, chosen));
+                foreach (var mood in Words.Moods.Where(m => m != Words.Calm))
+                    foreach (var round in MoodRounds(f, chosen, mood, language)) validClips.UnionWith(round.Select(c => c.Hash));
         }
 
+        var tasks = await tx.QueryAsync("select id, kind, chapter_id, hashes, state, failures from worker_tasks where story_id = $1",
+            static r => new Task_(r.GetGuid(0), r.GetString(1), r.GetGuid(2), r.GetFieldValue<string[]>(3), r.GetString(4), r.GetInt32(5)), ct, story);
+        var making = tasks.Where(t => t.Kind == Words.Clip && t.Hashes.All(validClips.Contains)).SelectMany(t => t.Hashes).ToHashSet(StringComparer.Ordinal);
+
+        var (clips, open) = await ClipsAsync(tx, needed, byId, language, making, ct);
+
         // the sound each piece should have
-        var wanted = new Dictionary<Guid, (string? Hash, string Clip, string Mood, Guid Figure)>();
+        var wanted = new Dictionary<Guid, (string? Hash, string Clip, string ClipMood, Guid Figure)>();
         foreach (var p in pieces)
         {
             var figure = p.FigureId is { } f && byId.ContainsKey(f) ? f : narrator.Id;
-            var clip = clipHash.GetValueOrDefault((figure, p.Mood));
-            var hash = clip is null ? null : Voices.SoundHash(language, p.Body, clip, p.Roll);
-            wanted[p.Id] = (hash, clip ?? "", p.Mood, figure);
+            var clip = clips.TryGetValue((figure, p.Mood), out var found) ? found : default;
+            var hash = clip.Hash is null ? null : Voices.SoundHash(language, p.Body, clip.Hash, p.Roll);
+            wanted[p.Id] = (hash, clip.Hash ?? "", clip.Mood ?? "", figure);
             if (hash != p.Sound) await tx.ExecAsync("update pieces set sound = $2 where id = $1", ct, p.Id, hash);
         }
 
-        var all = clipHash.Values.Concat(wanted.Values.Select(w => w.Hash).OfType<string>()).Distinct().ToArray();
+        var all = clips.Values.Select(c => c.Hash).Concat(wanted.Values.Select(w => w.Hash).OfType<string>()).Distinct().ToArray();
         var have = (await tx.QueryAsync("select hash from sounds where story_id = $1 and hash = any($2)", static r => r.GetString(0), ct, story, all)).ToHashSet(StringComparer.Ordinal);
 
         var complete = pieces.Count > 0 && pieces.All(p => wanted[p.Id].Hash is { } h && have.Contains(h));
@@ -94,8 +98,6 @@ internal static class Planner
         }
 
         // drop what nobody wants any more
-        var tasks = await tx.QueryAsync("select id, kind, chapter_id, hashes, state, failures from worker_tasks where story_id = $1",
-            static r => new Task_(r.GetGuid(0), r.GetString(1), r.GetGuid(2), r.GetFieldValue<string[]>(3), r.GetString(4), r.GetInt32(5)), ct, story);
         var wantedSounds = wanted.Values.Select(w => w.Hash).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var drop = tasks.Where(t => t.Kind switch
         {
@@ -111,7 +113,7 @@ internal static class Planner
         }
         var planned = tasks.SelectMany(t => t.Hashes).ToHashSet(StringComparer.Ordinal);
 
-        // voices: the calm clip in four seeds first, the other moods once a voice is chosen
+        // voices: the calm clip in four seeds first, the other moods once a voice is chosen, round after round
         foreach (var figureId in needed.Select(n => n.Figure).Distinct())
         {
             var f = byId[figureId];
@@ -124,8 +126,14 @@ internal static class Planner
             }
             foreach (var mood in needed.Where(n => n.Figure == figureId).Select(n => n.Mood))
             {
-                var hash = clipHash[(figureId, mood)];
-                if (!have.Contains(hash) && !planned.Contains(hash)) await ClipTaskAsync(tx, story, chapter.Id, language, f, mood, [f.Seed.Value], [hash], planned, ct);
+                if (clips.TryGetValue((figureId, mood), out var clip))
+                {
+                    // a calm clip whose sound is gone is made again; a mood clip is only chosen from what is there
+                    if (mood == Words.Calm && !have.Contains(clip.Hash) && !planned.Contains(clip.Hash))
+                        await ClipTaskAsync(tx, story, chapter.Id, language, f, mood, [f.Seed.Value], [clip.Hash], planned, ct);
+                }
+                else if (open.TryGetValue((figureId, mood), out var next) && next.Count > 0 && !next.Any(c => planned.Contains(c.Hash)))
+                    await ClipTaskAsync(tx, story, chapter.Id, language, f, mood, [.. next.Select(c => c.Seed)], [.. next.Select(c => c.Hash)], planned, ct);
             }
         }
 
@@ -139,7 +147,7 @@ internal static class Planner
             {
                 language,
                 names,
-                lines = group.Select(p => new { id = p.Id.ToString("N"), text = p.Body, clip = wanted[p.Id].Clip, clipText = Voices.ClipText(language, wanted[p.Id].Mood), seed = Voices.LineSeed(p.Roll) }),
+                lines = group.Select(p => new { id = p.Id.ToString("N"), text = p.Body, clip = wanted[p.Id].Clip, clipText = Voices.ClipText(language, wanted[p.Id].ClipMood), seed = Voices.LineSeed(p.Roll) }),
             };
             var meta = new { lines = group.ToDictionary(p => p.Id.ToString("N"), p => wanted[p.Id].Hash!) };
             await AddAsync(tx, Words.Speak, story, chapter.Id, group.Select(p => wanted[p.Id].Hash!).ToArray(), input, meta, ct);
@@ -155,15 +163,55 @@ internal static class Planner
         // where the chapter stands
         var failed = (await tx.QueryAsync("select hashes, error from worker_tasks where story_id = $1 and state = 'failed'",
                 static r => (Hashes: r.GetFieldValue<string[]>(0), Error: r.IsDBNull(1) ? null : r.GetString(1)), ct, story))
-            .FirstOrDefault(t => t.Hashes.Any(h => wantedSounds.Contains(h) || clipHash.ContainsValue(h) || h == mixHash || validClipNeeded(h)));
-        bool validClipNeeded(string h) => needed.Any(n => byId[n.Figure].Seed is null && Voices.Seeds(n.Figure, byId[n.Figure].Voice).Any(s => Voices.ClipHash(language, byId[n.Figure].Voice, Words.Calm, s) == h));
+            .FirstOrDefault(t => t.Hashes.Any(h => wantedSounds.Contains(h) || h == mixHash || clipNeeded(h)));
+        bool clipNeeded(string h) => clips.Values.Any(c => c.Hash == h) || open.Values.Any(next => next.Any(c => c.Hash == h))
+            || needed.Any(n => byId[n.Figure].Seed is null && Voices.Seeds(n.Figure, byId[n.Figure].Voice).Any(s => Voices.ClipHash(language, byId[n.Figure].Voice, Words.Calm, s) == h));
 
         var state = failed.Hashes is not null ? Words.Failed
-            : needed.Any(n => !clipHash.TryGetValue(n, out var h) || !have.Contains(h)) ? Words.Voices
+            : needed.Any(n => !clips.TryGetValue(n, out var c) || !have.Contains(c.Hash)) ? Words.Voices
             : !complete ? Words.Speaking
             : mixHash != chapter.Play ? Words.Mixing
             : Words.Done;
         await tx.ExecAsync("update chapters set state = $2, error = $3 where id = $1", ct, chapter.Id, state, failed.Error);
+    }
+
+    // the seeds and hashes of the rounds of a mood clip
+    private static IEnumerable<List<(int Seed, string Hash)>> MoodRounds(Figure f, int chosen, string mood, string language) => Enumerable.Range(1, Voices.MoodRounds)
+        .Select(round => Voices.MoodSeeds(f.Id, f.Voice, chosen, mood, round).Select(s => (s, Voices.ClipHash(language, f.Voice, mood, s))).ToList());
+
+    /// <summary>
+    /// For each needed (figure, mood) of a figure with a voice: the clip that speaks it, with the mood of its sentence (calm when the calm clip stands in), or else the clips still to be made before
+    /// one can be chosen (PIPELINE "4. Voices"). A mood whose clips are still being made is not chosen yet.
+    /// </summary>
+    private static async Task<(Dictionary<(Guid, string), (string Hash, string Mood)> Clips, Dictionary<(Guid, string), List<(int Seed, string Hash)>> Open)> ClipsAsync(SqlTx tx,
+        List<(Guid Figure, string Mood)> needed, Dictionary<Guid, Figure> byId, string language, HashSet<string> making, CancellationToken ct)
+    {
+        var voiced = needed.Where(n => byId[n.Figure].Seed is not null).ToList();
+        var rounds = voiced.Where(n => n.Mood != Words.Calm).ToDictionary(n => n, n => MoodRounds(byId[n.Figure], byId[n.Figure].Seed!.Value, n.Mood, language).ToList());
+        string CalmHash(Figure f) => Voices.ClipHash(language, f.Voice, Words.Calm, f.Seed!.Value);
+
+        var hashes = voiced.Select(n => CalmHash(byId[n.Figure])).Concat(rounds.Values.SelectMany(r => r).SelectMany(r => r).Select(c => c.Hash)).Distinct().ToArray();
+        var made = (await tx.QueryAsync("select figure_id, hash, seed, seconds, pitch, cut, words from voice_clips where figure_id = any($1) and hash = any($2)",
+                static r => (Figure: r.GetGuid(0), Hash: r.GetString(1), Clip: new ClipResult(r.GetInt32(2), r.GetDouble(3), r.GetDouble(4), r.GetBoolean(5), r.GetDouble(6))), ct,
+                voiced.Select(n => n.Figure).Distinct().ToArray(), hashes))
+            .ToDictionary(x => (x.Figure, x.Hash), x => x.Clip);
+
+        var clips = new Dictionary<(Guid, string), (string Hash, string Mood)>();
+        var open = new Dictionary<(Guid, string), List<(int Seed, string Hash)>>();
+        foreach (var n in voiced)
+        {
+            var figure = byId[n.Figure];
+            if (n.Mood == Words.Calm) { clips[n] = (CalmHash(figure), Words.Calm); continue; }
+            var all = rounds[n].SelectMany(r => r).ToList();
+            if (all.Any(c => making.Contains(c.Hash))) { open[n] = all; continue; }
+            var there = all.Where(c => made.ContainsKey((n.Figure, c.Hash))).Select(c => made[(n.Figure, c.Hash)]).ToList();
+            var calmPitch = made.TryGetValue((n.Figure, CalmHash(figure)), out var calm) ? calm.Pitch : 0;
+            var choice = Voices.ChooseMood(there, calmPitch, Voices.ClipText(language, n.Mood), n.Mood);
+            if (choice.Step == MoodStep.Clip) clips[n] = (all.First(c => c.Seed == choice.Seed).Hash, n.Mood);
+            else if (choice.Step == MoodStep.Calm) clips[n] = (CalmHash(figure), Words.Calm);
+            else open[n] = rounds[n].Select(r => r.Where(c => !made.ContainsKey((n.Figure, c.Hash))).ToList()).First(r => r.Count > 0);
+        }
+        return (clips, open);
     }
 
     private static async Task ClipTaskAsync(SqlTx tx, Guid story, Guid chapter, string language, Figure f, string mood, int[] seeds, string[] hashes, HashSet<string> planned, CancellationToken ct)

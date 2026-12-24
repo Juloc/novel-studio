@@ -49,3 +49,4 @@
 - **The translated text stands on the chapter's page as soon as the translation is done** (the owner, 2026-12-24). He judges the translation before the PC speaks for hours; once the audio play is there, its transcript is the text.
 - **A mood clip must be near the pitch of the figure's calm clip, else it is made again or the calm clip stands in** (the owner, 2026-12-24). The clips did not sound like the same person; the same person matters more than the mood.
 - **The calm voices of the first real chapter fit their figures** (the owner, 2026-12-24, by ear). So the voice descriptions and the choice of the calm clip stay as they are; only the moods are worked on.
+- **The angry and fearful voices of the first real chapter fit too** (the owner, 2026-12-24, by ear, after 0.1.0-dev.10). So the pitch limits of the mood clips stay as they are, and no check of the spoken line's own pitch is built.

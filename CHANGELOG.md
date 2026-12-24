@@ -5,6 +5,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 ## 0.1.0-dev.9
 
 - A translated chapter shows its text on its page as soon as the translation is done, so you can read it before the PC starts speaking.
+- The page of a running chapter no longer loads itself again every few seconds.
 
 ## 0.1.0-dev.8 (2026-12-24)
 

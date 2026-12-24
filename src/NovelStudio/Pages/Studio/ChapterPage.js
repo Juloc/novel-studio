@@ -14,6 +14,15 @@ customElements.whenDefined('b-region').then(() => {
   }
 });
 
+// Stopgap for base (CODE-07): the job panel writes a <noscript> refresh of the page for a browser without script. In the answer the live region asks for, it is parsed as a real element, and putting the new
+// panel in reloaded the whole page at every refresh (what was opened closed again). So a refresh meta never comes in by script. Goes when base's JobPanel or LiveRegion does this itself.
+const importNode = document.importNode.bind(document);
+document.importNode = (node, deep) => {
+  const copy = importNode(node, deep);
+  copy.querySelectorAll?.('meta[http-equiv="refresh"]').forEach((meta) => meta.remove());
+  return copy;
+};
+
 // And: a press on a piece plays the audio play from there, and the piece being heard is marked. Without script the rows lead to the file at that time.
 const player = document.querySelector('audio.media-audio');
 const rows = () => [...document.querySelectorAll('a.row[href*="/play#t="]')];

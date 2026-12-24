@@ -112,7 +112,7 @@ internal static class TranslatedText
     {
         if (chapter.PlaySeconds is not null || chapter.Preview.Count == 0) return null;
         List<IComponent> start = [.. Paragraphs(chapter.Preview)];
-        if (!chapter.PreviewCut) return new Card("translate.text_title", [.. start]) { Id = Id };
+        if (!chapter.PreviewCut) return new Card("translate.text_title", new El(Tag.Div, [.. start]).Class("stack")) { Id = Id };
         start.Add(new El(Tag.Div, new LinkButton(Address(chapter.Id) + "?open=1", "translate.show_all", ButtonKind.Tonal) { IconName = Ic.Down }).Class("cluster"));
         return new Card("translate.text_title",
             new El(Tag.Div, [.. start]).Class("stack").Set(Preview, ""),

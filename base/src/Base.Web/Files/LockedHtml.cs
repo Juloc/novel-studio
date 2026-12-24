@@ -1,4 +1,8 @@
 using Base.Service;
+using Base.Web.Net;
+using System.Buffers;
+using System.Buffers.Text;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Base.Ui;
@@ -10,7 +14,7 @@ namespace Base.Web.Files;
 /// script, no stylesheet file and no font or picture from outside (pictures from https only when the person asked, <paramref name="allowOutsideImages"/>); <c>nosniff</c>, no referrer, never cached. There is no sanitiser: the sandbox
 /// and the policy are the safety, and they are written on EVERY answer of this class, whatever the HTML holds (a <c>&lt;script&gt;</c>, a form, an <c>iframe</c>, an <c>onerror</c> are inert, not removed; only meta and link tags go).
 /// <para>
-/// The HTML is changed in three places only: every <c>&lt;meta&gt;</c> and <c>&lt;link&gt;</c> tag is taken out (a refresh, a referrer policy of the mail and a DNS prefetch work without a click and no policy stops them); a <c>&lt;base target="_blank"&gt;</c> and <c>&lt;meta name="referrer" content="no-referrer"&gt;</c> stand first (so every link opens a new tab and sends no referrer), and a small
+/// The HTML is changed in three places only: every <c>&lt;meta&gt;</c> and <c>&lt;link&gt;</c> tag is taken out (a refresh, a referrer policy of the mail and a DNS prefetch work without a click and no policy stops them); a <c>&lt;base target="_blank"&gt;</c> and <c>&lt;meta name="referrer" content="no-referrer"&gt;</c> stand first (so every link opens a new tab and sends no referrer) with a small stylesheet behind them (<see cref="Look"/>: wrapping, no broken-picture mark), and a small
 /// stylesheet at the end shows the real target of a link at the foot of the frame while it is hovered or focused. In the page the HTML is shown by <see cref="LockedFrame"/>.
 /// </para>
 /// The endpoint that calls this decides WHO may read the HTML (a page's <c>Load</c> with <c>c.File(LockedHtml.Answer(html, images))</c> has the session and the permission checked first, SEC-03) and whether pictures are allowed
@@ -28,6 +32,15 @@ public static partial class LockedHtml
 
     /// <summary>What goes first: links open in a new tab, and none sends the page that holds the mail as its referrer.</summary>
     internal const string Head = "<base target=\"_blank\"><meta name=\"referrer\" content=\"no-referrer\">";
+
+    /// <summary>
+    /// The base's look of the mail, after <see cref="Head"/> and before the mail, so the mail's own rules come later: long words and addresses wrap instead of running out of the frame (a link also in a table cell), and a picture
+    /// the policy blocks is not seen, so no broken-picture mark stands in its place (its room stays). Only a look: what is loaded is the policy's alone (<see cref="Policy"/>).
+    /// </summary>
+    internal static string Look(bool allowOutsideImages) => "<style>body{overflow-wrap:break-word}a{overflow-wrap:anywhere}pre{white-space:pre-wrap}"
+        // only in a narrow frame (a phone): a picture written for a wide one stays inside it
+        + "@media (max-width:640px){img{max-width:100%!important;height:auto!important}}"
+        + (allowOutsideImages ? "img[src^=\"http:\" i],img[src^=\"cid:\" i]" : "img:not([src^=\"data:\" i])") + "{opacity:0!important}</style>";
 
     /// <summary>What goes last: the real address of a link, at the foot of the frame, while it is hovered or has the focus (the browser's own status line is not there in a frame).</summary>
     internal const string Tail = "<style>a[href]:is(:hover,:focus-visible)::after{content:attr(href);position:fixed;inset:auto 0 0 0;z-index:2147483647;padding:.25em .6em;background:#f3f3f3;color:#111;border-top:1px solid #ccc;"
@@ -53,11 +66,11 @@ public static partial class LockedHtml
     /// The HTML as it is sent: <see cref="Head"/> after a doctype at the very start (else first of all; the parser then makes the document and its head around it and the mail's own <c>&lt;head&gt;</c> joins it), <see cref="Tail"/> at the end.
     /// Every <c>&lt;meta&gt;</c> and <c>&lt;link&gt;</c> of the mail is taken out first (<see cref="WithoutMetaAndLink"/>); nothing else is looked for, so a comment or a script that mimics a <c>&lt;head&gt;</c> cannot move the base elsewhere.
     /// </summary>
-    public static string Prepare(string? html)
+    public static string Prepare(string? html, bool allowOutsideImages = false)
     {
         html = WithoutMetaAndLink(html ?? "");
         var at = Doctype().Match(html) is { Success: true } d ? d.Length : 0;
-        return string.Concat(html.AsSpan(0, at), Head, html.AsSpan(at), Tail);
+        return string.Concat(html.AsSpan(0, at), Head, Look(allowOutsideImages), html.AsSpan(at)) + Tail;
     }
 
     /// <summary>
@@ -134,7 +147,7 @@ public static partial class LockedHtml
     public static async Task WriteAsync(HttpContext ctx, string? html, bool allowOutsideImages)
     {
         WriteHeaders(ctx, allowOutsideImages);
-        var bytes = Encoding.UTF8.GetBytes(Prepare(html));
+        var bytes = Encoding.UTF8.GetBytes(Prepare(html, allowOutsideImages));
         ctx.Response.StatusCode = StatusCodes.Status200OK;
         ctx.Response.ContentLength = bytes.Length;
         if (HttpMethods.IsHead(ctx.Request.Method)) return;
@@ -143,6 +156,71 @@ public static partial class LockedHtml
 
     /// <summary>The same as an answer of a page: <c>c.File(LockedHtml.Answer(html, images))</c> in <c>Load</c>, after the page has checked that the person may read this HTML.</summary>
     public static IFileAnswer Answer(string? html, bool allowOutsideImages) => new LockedAnswer(html, allowOutsideImages);
+
+    /// <summary>
+    /// The same for HTML with large pictures of the app's own making (<see cref="OutsidePictures"/>): wherever <paramref name="mark"/> stands, followed by the number of a picture and <c>;</c>, that picture is written as a
+    /// <c>data:</c> address straight into the answer, a piece at a time, so no string and no buffer as large as the pictures is made (an image's heap has a hard ceiling). The mark must be one the HTML of a stranger cannot
+    /// know (random for each answer). Pictures from outside stay blocked by the policy.
+    /// </summary>
+    /// <exception cref="ArgumentException">The mark is shorter than <see cref="ShortestMark"/> (an empty one would stand everywhere); without a picture to write, answer with <see cref="Answer(string?, bool)"/>.</exception>
+    public static IFileAnswer Answer(string? html, string mark, IReadOnlyList<OutsidePicture> pictures) =>
+        mark is { Length: >= ShortestMark } ? new PictureAnswer(html, mark, pictures) : throw new ArgumentException("A mark for pictures is random and at least " + ShortestMark + " characters long.", nameof(mark));
+
+    /// <summary>The fewest characters a mark for pictures has.</summary>
+    public const int ShortestMark = 16;
+
+    private static string DataHead(OutsidePicture picture) => "data:" + picture.Type + ";base64,";
+
+    private sealed class PictureAnswer(string? html, string mark, IReadOnlyList<OutsidePicture> pictures) : IFileAnswer
+    {
+        private const int Step = 48 * 1024;          // a multiple of 3: every step but the last is whole groups
+
+        public async Task ExecuteAsync(HttpContext ctx)
+        {
+            var text = Prepare(html);
+            var pieces = new List<(int Start, int Length, OutsidePicture? Picture)>();
+            var from = 0;
+            for (var at = text.IndexOf(mark, StringComparison.Ordinal); at >= 0; at = text.IndexOf(mark, at + mark.Length, StringComparison.Ordinal))
+            {
+                var number = at + mark.Length;
+                var end = number;
+                while (end < text.Length && end - number < 6 && char.IsAsciiDigit(text[end])) end++;
+                if (end == number || end >= text.Length || text[end] != ';' || int.Parse(text.AsSpan(number, end - number), CultureInfo.InvariantCulture) is var n && n >= pictures.Count) continue;
+                pieces.Add((from, at - from, pictures[int.Parse(text.AsSpan(number, end - number), CultureInfo.InvariantCulture)]));
+                from = end + 1;
+            }
+            pieces.Add((from, text.Length - from, null));
+            long length = 0;
+            foreach (var (start, count, picture) in pieces)
+                length += Encoding.UTF8.GetByteCount(text.AsSpan(start, count)) + (picture is null ? 0 : DataHead(picture).Length + (long)Base64.GetMaxEncodedToUtf8Length(picture.Data.Length));
+
+            WriteHeaders(ctx, allowOutsideImages: false);
+            ctx.Response.StatusCode = StatusCodes.Status200OK;
+            ctx.Response.ContentLength = length;
+            if (HttpMethods.IsHead(ctx.Request.Method)) return;
+            var writer = ctx.Response.BodyWriter;
+            foreach (var (start, count, picture) in pieces)
+            {
+                Encoding.UTF8.GetBytes(text.AsSpan(start, count), writer);
+                await writer.FlushAsync(ctx.RequestAborted);
+                if (picture is null) continue;
+                Encoding.ASCII.GetBytes(DataHead(picture), writer);
+                for (var offset = 0; offset < picture.Data.Length; offset += Step)
+                {
+                    Encode(writer, picture.Data.AsSpan(offset, Math.Min(Step, picture.Data.Length - offset)), offset + Step >= picture.Data.Length);
+                    await writer.FlushAsync(ctx.RequestAborted);
+                }
+            }
+        }
+
+        private static void Encode(IBufferWriter<byte> writer, ReadOnlySpan<byte> data, bool last)
+        {
+            Base64.EncodeToUtf8(data, writer.GetSpan(Base64.GetMaxEncodedToUtf8Length(data.Length)), out _, out var written, last);
+            writer.Advance(written);
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
 
     private sealed class LockedAnswer(string? html, bool images) : IFileAnswer
     {

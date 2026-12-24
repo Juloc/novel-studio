@@ -131,8 +131,9 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
             h.Use("kit.js");
             h.Use("c/DialogHost.js");
             h.Use("c/AutoSave.js");
+            // the round key of a figure's row on a phone, also when the figures arrive later
+            h.Use("c/RowKeys.css");
             // the translated text that may arrive with the region: its whole text is a part with a pager
-            h.Use("c/Deferred.js");
             h.Use("c/Pager.js");
         }
     }

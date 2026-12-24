@@ -179,6 +179,9 @@ public sealed class PageContext
     /// <summary>Whether the caller has this permission (in memory). A page uses it to show or hide what only some people may do; the service still checks.</summary>
     public bool Allows(string permission) => _scope.Allows(permission);
 
+    /// <summary>The name of a cookie of this app; null outside an app (a test).</summary>
+    internal string? CookieName(string kind) => _app is { } app ? Cookies.Name(app, kind, _request.IsHttps) : null;
+
     /// <summary>Set by <see cref="Fail"/>: the answer is then this error and nothing is rendered.</summary>
     public Error? Error { get; private set; }
 
@@ -312,7 +315,7 @@ public sealed class PageBody
     internal bool IsDialog { get; private set; }
     internal bool NoHead { get; private set; }
 
-    /// <summary>The page drew itself no head with <see cref="WithoutHead"/> (it writes its own heading, or an unseen one): the shell bar then shows no title either, so nothing stands twice.</summary>
+    /// <summary>The page wrote its own heading (<see cref="WithoutHead"/>): the shell bar then shows no title either, so nothing stands twice.</summary>
     internal bool NoBarTitle { get; private set; }
 
     /// <summary>The place this page says it belongs to (<see cref="Place"/>); null when it says none.</summary>
@@ -505,6 +508,19 @@ public sealed class PageBody
         return this;
     }
 
+    /// <summary>The tabs beside the title (<see cref="HeadTabs"/>).</summary>
+    internal IComponent? TabsInHead { get; private set; }
+
+    /// <summary>
+    /// The page's tabs (a <see cref="Capsule"/>: what the list is grouped by) stand right beside the title on a computer; on a phone, where the bar shows the title, they are the first line of the page over its full width, each as wide as
+    /// the others. For a page of a place (with a way back they stand at the right of the head). Needs a page head (not with <see cref="HeadUnseen"/> or <see cref="WithoutHead"/>).
+    /// </summary>
+    public PageBody HeadTabs(Capsule tabs)
+    {
+        TabsInHead = tabs;
+        return this;
+    }
+
     /// <summary>The layout classes of the page: <c>stack</c> (the default), <c>narrow stack</c> (a form, a detail: lines stay readable), <c>columns</c> (a grid of cards, two rows high where a card is <see cref="Card.Tall"/>, a whole row where it is <see cref="Card.Wide"/>: an overview; settings are <c>narrow stack</c>, one column of 720 px).</summary>
     public PageBody Layout(string classes)
     {
@@ -551,30 +567,41 @@ public sealed class PageBody
         return this;
     }
 
+    /// <summary>The words of the phone's bar when they are not the page's title, see <see cref="HeadInPage"/>.</summary>
+    internal string? BarText { get; private set; }
+
+    /// <summary>The page's heading stands in its own body, the phone's bar says something all the same (<see cref="HeadInPage"/>).</summary>
+    internal bool OwnHeading { get; private set; }
+
     /// <summary>
-    /// A page that shows no head but keeps its heading (decision 893): like <see cref="WithoutHead"/>, and the page's title (<see cref="Title"/> or <see cref="TitleOf"/>, set before or after) is written once as an unseen
-    /// <c>h1</c> at the start of the page, for a screen reader and for a page without style (PAGE-01). A page that writes its own heading uses <see cref="WithoutHead"/>.
+    /// A page whose heading is a part of its body (the banner of a title): no page head is written, and the bar of a phone says <paramref name="barText"/> (where the person is, "Anime") with the way back of <see cref="Back"/> before it, in the place of
+    /// the app's name. A computer has no bar, so nothing of it shows there. Null: the page's own title.
+    /// </summary>
+    public PageBody HeadInPage(string? barText = null)
+    {
+        (NoHead, OwnHeading, BarText) = (true, true, barText);
+        return this;
+    }
+
+    /// <summary>
+    /// A page that shows no head but keeps its heading (decision 893): the page's title (<see cref="Title"/> or <see cref="TitleOf"/>, set before or after) is written once as an unseen <c>h1</c> at the start of the page, for a
+    /// screen reader and for a page without style (PAGE-01), and on a phone the top bar shows it too (the heading is unseen, so nothing stands twice). A wide screen has no page head and no title in its top row. Actions go
+    /// into an <see cref="ActionBar"/>: there is no head to hold <see cref="Action"/>. <see cref="WithoutHead"/> (the page writes its own heading) leaves the app's name in the bar.
     /// </summary>
     public PageBody HeadUnseen()
     {
         if (!Children.Exists(static c => c is UnseenHeading)) Children.Insert(0, new UnseenHeading(this));
-        return WithoutHead();
-    }
-
-    /// <summary>The page's title stands in the phone's bar only (<see cref="HeadInBar"/>): the shell marks it so the stylesheet leaves it out from 900 px.</summary>
-    internal bool BarTitleOnPhoneOnly { get; private set; }
-
-    /// <summary>
-    /// A page whose wide screen starts with its first card: like <see cref="HeadUnseen"/> (no page head, the title once as an unseen <c>h1</c>) and no title in the top row of a wide screen, but a phone's bar shows the page's title,
-    /// also on a place of the menu without a way back (where <see cref="HeadUnseen"/> leaves the app's name). Actions go into an <see cref="ActionBar"/>: there is no head to hold <see cref="Action"/>.
-    /// </summary>
-    public PageBody HeadInBar()
-    {
-        HeadUnseen();
+        NoHead = true;
         NoBarTitle = false;
         BarTitleOnPhoneOnly = true;
         return this;
     }
+
+    /// <summary>The page's title stands in the phone's bar only (<see cref="HeadUnseen"/>): the shell marks it so the stylesheet leaves it out from 900 px.</summary>
+    internal bool BarTitleOnPhoneOnly { get; private set; }
+
+    /// <summary>The same as <see cref="HeadUnseen"/> (a wide screen starts with its first card, a phone's bar shows the title); kept for the apps that call it.</summary>
+    public PageBody HeadInBar() => HeadUnseen();
 
     private sealed class UnseenHeading(PageBody page) : IComponent
     {

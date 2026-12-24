@@ -2,16 +2,17 @@
 // inside the element (or of the undo button of a toast, which stands outside) posts the SAME body, with the session's token in it, to this origin; the browser follows the redirect; the answer must be a page of this one;
 // each part named in data-parts (data-swap="name") that the answer and the page both carry is put in place of the old one, the scroll place and the focus stay, the toast the answer carries is shown, the counts of the menu are
 // taken over and the toast is said in a polite live region. A fault before the post is sent: the form is sent as it is. After it (the post is done): the page the post led to is opened, never a second post.
-import { styled, announce } from './dom.js';
-import { partNames, swappable, postable, fallback, replaceTarget, pathTo, nodeAt } from './SwapPlan.js';
+import { styled, announce, inert } from './dom.js';
+import { partNames, swappable, postable, fallback, replaceTarget, ledTo, pathTo, nodeAt } from './SwapPlan.js';
 
 const TOAST = '.toasts:not(b-notify)';        // the toast of a redirect (b-notify.toasts is the live region of the notifications)
 const PART = (name) => `[data-swap="${name}"]`;
 const members = new Set();
 let busy = false;
+let left = false;                               // a part went away (data-swap-gone): its undo needs the whole page
 
 // the menu's counts are not in a part; each link's badge is taken over from the answer, and a count that fell to nothing has no badge there, so the old one goes
-function syncBadges(next) {
+export function syncBadges(next) {
   for (const link of document.querySelectorAll('nav a[href], .tab[href]')) {
     const fresh = [...next.querySelectorAll('nav a[href], .tab[href]')].find((a) => a.getAttribute('href') === link.getAttribute('href') && a.className === link.className);
     if (!fresh) continue;
@@ -24,9 +25,7 @@ function syncBadges(next) {
 
 // a script of the answer never runs (a part is markup); a node of another document is taken over
 const take = (node) => {
-  const copy = document.importNode(node, true);
-  for (const script of copy.querySelectorAll('script')) script.remove();
-  return copy;
+  return inert(document.importNode(node, true));
 };
 
 function showToast(next) {
@@ -58,13 +57,14 @@ function keepFocus(place, swapped) {
   }
 }
 
-function swapIn(next, names, form, had) {
-  const pairs = [];
+export function swapIn(next, names, form, had, toast = true, own = false) {      // also JobKey.js (decision 995)
+  const pairs = [], gone = [];
   for (const name of names) {
     const fresh = next.querySelector(PART(name)), old = document.querySelector(PART(name));
     if (fresh && old) pairs.push({ fresh, old });
+    else if (old && own && old.hasAttribute('data-swap-gone')) gone.push(old);      // the page no longer shows it (a title taken off the list): it leaves here too
   }
-  if (!pairs.length) return false;
+  if (!pairs.length && !gone.length) return false;
   // a sheet around the form is closed before anything is replaced, so a new copy of it never opens again
   form.closest('b-sheet')?.close?.();
   const active = had ?? document.activeElement;           // taken before the button was disabled: a disabled button loses the focus
@@ -77,10 +77,11 @@ function swapIn(next, names, form, had) {
     if (path) place = { copy, path, id: active.id, key: active.getAttribute?.('data-swap-focus'), action: active.form?.getAttribute('action') };
     swapped.push(copy);
   }
+  for (const old of gone) { old.remove(); left = true; }
   syncBadges(next);
-  showToast(next);
+  if (toast) showToast(next);
   if (place) keepFocus(place, swapped);
-  (form.isConnected ? form : swapped[0]).dispatchEvent(new CustomEvent('base-swapped', { bubbles: true }));
+  (form.isConnected ? form : swapped[0] ?? document).dispatchEvent(new CustomEvent('base-swapped', { bubbles: true }));
   return true;
 }
 
@@ -109,7 +110,7 @@ async function post(form, submitter, names) {
       ? new DOMParser().parseFromString(await answer.text(), 'text/html') : null;
     const x = scrollX, y = scrollY;
     const target = replaceTarget(answer.url, location.href);
-    if (!next || !swapIn(next, names, form, had)) throw new Error('not swapped');
+    if (!next || !swapIn(next, names, form, had, true, answer.ok && new URL(answer.url).pathname === location.pathname)) throw new Error('not swapped');
     button?.removeAttribute('disabled');
     // the button kept its place outside the parts: it gets the focus back that disabling took from it
     if (had === button && button?.isConnected && (document.activeElement === document.body || !document.activeElement)) button.focus({ preventScroll: true });
@@ -118,7 +119,8 @@ async function post(form, submitter, names) {
     scrollTo(x, y);
     requestAnimationFrame(() => { scrollTo(x, y); requestAnimationFrame(() => scrollTo(x, y)); });
   } catch {
-    location.assign(location.href);                     // none of the parts was in the answer: the page as it is now, a get
+    // none of the parts was in the answer: the page the post led to when that is another page of this server ("from the start" opens the player), else the page as it is now, a get
+    location.assign(ledTo({ redirected: answer.redirected, ok: answer.ok, answerUrl: answer.url, pageUrl: location.href }) ?? location.href);
   }
 }
 
@@ -134,7 +136,7 @@ function onSubmit(event, names) {
 
 // the undo button of a toast stands outside the element: it swaps the parts of the page too
 function onToast(event) {
-  if (!(event.target instanceof HTMLFormElement) || !event.target.matches('.toast-form')) return;
+  if (left || !(event.target instanceof HTMLFormElement) || !event.target.matches('.toast-form')) return;
   const names = [...new Set([...members].flatMap((m) => partNames(m.dataset.parts)))];
   if (names.length) onSubmit(event, names);
 }

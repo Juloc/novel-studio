@@ -4,7 +4,8 @@
 /* ---------- Chart.css ---------- */
 /* A chart drawn on the server (Chart.cs): the look is the 0.x look (base.css, .chart and .ch-*); this file adds what the markup needs because a page may not write a style (SEC-02): the colour of a series,
  * the place of a number on the axis, the room for the y numbers and the height of the plot are classes. Colours are the category tokens. */
-b-chart { display: block; }
+b-chart { display: flex; flex-direction: column; flex: 1 0 auto; }     /* the plot inside grows with the card, never under its Height */
+.ch-plot:has(.ch-target) { flex-grow: 0; }     /* the names of target lines are placed in px of the Height */
 .ch-legend .ch-key { cursor: default; }
 .ch-legend .ch-key:hover { background: none; }
 /* with script a key is a button (Chart.js): it hides or shows its layer; the room it takes is the room of the plain text, so nothing moves */
@@ -28,10 +29,7 @@ b-chart { display: block; }
 /* a series with a category colour (ChartSeries.Cat) */
 .ch-scat0 { --ch-c: var(--cat-0); } .ch-scat1 { --ch-c: var(--cat-1); } .ch-scat2 { --ch-c: var(--cat-2); } .ch-scat3 { --ch-c: var(--cat-3); } .ch-scat4 { --ch-c: var(--cat-4); }
 .ch-scat5 { --ch-c: var(--cat-5); } .ch-scat6 { --ch-c: var(--cat-6); } .ch-scat7 { --ch-c: var(--cat-7); } .ch-scat8 { --ch-c: var(--cat-8); } .ch-scat9 { --ch-c: var(--cat-9); }
-/* the target lines over the plot (Chart.Targets) */
 .ch-target { pointer-events: none; }
-.ch-target line { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 6 4; }
-.ch-target text { fill: var(--text-2); font: 600 11px var(--font); font-variant-numeric: tabular-nums; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 
 /* the numbers at the left of the guide lines at 25, 50 and 75 % */
 .ch-y-25 { top: 75%; }

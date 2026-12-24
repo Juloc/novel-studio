@@ -2,6 +2,11 @@
 
 Versions follow SemVer. The version stands in `Directory.Build.props`.
 
+## 0.1.0-dev.11
+
+- On a phone, "Ändern" beside a figure is a round key with a pen, next to the name.
+- The app stands on a newer version of its base. The long text of a chapter now goes on by itself when you scroll to its end, and a few parts look a little different.
+
 ## 0.1.0-dev.10 (2026-12-24)
 
 - A figure that is angry, afraid, glad, sad or whispers now sounds like the same person as when it is calm. Voices for a mood are tried several times and compared with the calm one; if none is close enough, the calm voice speaks the sentence.

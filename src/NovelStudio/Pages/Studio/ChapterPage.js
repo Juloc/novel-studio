@@ -14,16 +14,7 @@ customElements.whenDefined('b-region').then(() => {
   }
 });
 
-// Stopgap for base (CODE-07): the job panel writes a <noscript> refresh of the page for a browser without script. In the answer the live region asks for, it is parsed as a real element, and putting the new
-// panel in reloaded the whole page at every refresh (what was opened closed again). So a refresh meta never comes in by script. Goes when base's JobPanel or LiveRegion does this itself.
-const importNode = document.importNode.bind(document);
-document.importNode = (node, deep) => {
-  const copy = importNode(node, deep);
-  copy.querySelectorAll?.('meta[http-equiv="refresh"]').forEach((meta) => meta.remove());
-  return copy;
-};
-
-// And: a press on a piece plays the audio play from there, and the piece being heard is marked. Without script the rows lead to the file at that time.
+// A press on a piece plays the audio play from there, and the piece being heard is marked. Without script the rows lead to the file at that time.
 const player = document.querySelector('audio.media-audio');
 const rows = () => [...document.querySelectorAll('a.row[href*="/play#t="]')];
 const start = (row) => Number(row.getAttribute('href').split('#t=')[1]);
@@ -46,7 +37,7 @@ if (player) {
   });
 }
 
-// "Show the whole text" opens it in place: the part waits in the card's template, so it is asked only now. What this adds stays when the live region asks again (it writes only what the server changed).
+// "Show the whole text" opens it in place: the first part of it waits in the card's template. What this adds stays when the live region asks again (it writes only what the server changed).
 document.addEventListener('click', (event) => {
   const link = event.target.closest?.('#translated-text [data-preview] a');
   if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;

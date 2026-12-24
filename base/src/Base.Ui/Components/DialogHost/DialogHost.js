@@ -4,8 +4,10 @@
 // shows there; a card that comes back (a mistake in a field, the next step) replaces the content of the dialog, and closing it after that loads the page again. Without this script the address is a page of the shell (PAGE-01). A card that is already a page (the address typed or reloaded)
 // posts the same way and replaces its history entry, so Back never returns to a form that was saved (A32). Focus goes into the dialog and back to what opened it.
 import { dialogUrl } from './DialogUrl.js';
-import { styled, onPage } from './dom.js';
+import { styled, onPage, inert } from './dom.js';
 import './LeaveGuard.js';        // an edit in the dialog asks before it is closed unsaved
+import './DatePicker.js';        // the server writes the button of a date finished: without this script it would be dead in a dialog, a card brings none
+import './WhenRow.js';           // and the end of day, from and to follows the start there too
 import './FoldRow.js';           // a row of an entry sheet in a dialog keeps its head in step: a card brings no scripts of its own
 
 const ASK = { 'X-Base': '1', 'X-Base-Dialog': '1' };
@@ -15,6 +17,7 @@ let opener = null;
 // afterwards (the cross, Done, Cancel, Escape) loads the page under it again, or goes where the closing link points when that page is gone
 let posted = false;
 let leaveTo = null;
+let saving = null;        // a field of the card that saves itself (AutoSave.js) and is still on its way
 
 const send = async (url, init) => {
   const r = await fetch(url, { credentials: 'same-origin', ...init, headers: { ...ASK, ...(init && init.headers) } });
@@ -68,16 +71,23 @@ const fill = (el, card) => {
   uniqueForms(card);
   el.className = card.className.replace('as-page', '').trim() + (el === host ? ' blocking' : ' as-page');
   el.setAttribute('aria-labelledby', card.getAttribute('aria-labelledby') || '');
-  el.replaceChildren(...[...card.childNodes].map((n) => document.adoptNode(n)));
+  el.replaceChildren(...[...inert(card).childNodes].map((n) => document.adoptNode(n)));
 };
 
-const focusIn = (d) => (d.querySelector('[autofocus], input:not([type=hidden]):not([disabled]), textarea, select') || d.querySelector('.sheet-foot .btn:last-child') || d).focus?.({ preventScroll: true });
+// the field a card names (autofocus) has the cursor. Else a card that is opened to be read (data-rest, TaskSheet) keeps its fields calm: the dialog itself has the focus, so a phone shows no keyboard; any other card starts in its first field.
+const focusIn = (d) => {
+  const named = d.querySelector('[autofocus]');
+  const calm = !named && d.querySelector('[data-rest]');
+  if (calm) d.tabIndex = -1;
+  (named || (calm ? d : d.querySelector('input:not([type=hidden]):not([disabled]), textarea, select') || d.querySelector('.sheet-foot .btn:last-child') || d)).focus?.({ preventScroll: !named });
+};
 
 const show = (card) => {
   if (!host) {
     host = document.createElement('dialog');
     host.addEventListener('click', inside);
     host.addEventListener('submit', post);
+    host.addEventListener('base:saving', (e) => { posted = true; saving = e.detail; });
     host.addEventListener('close', () => { const o = opener, again = posted, to = leaveTo; opener = null; posted = false; leaveTo = null; host.remove(); host = null; if (again) { done(to || location.href); return; } if (o && o.isConnected) o.focus({ preventScroll: true }); });
     document.body.append(host);
   }
@@ -105,8 +115,14 @@ const open = async (from, href, init) => {
 
 const done = async (to) => {
   posted = false;
+  const last = saving;
+  saving = null;
+  await last;
   const target = dialogUrl(to, location.href);
+  // the question of a job key (JobKey.js, decision 995): the page stays, the key reads where the post led and goes on
+  const key = opener?.closest?.('b-jobkey');
   close();
+  if (key?.follow) { key.follow(target || location.href); return; }
   let alive = false;
   try { alive = (await fetch(location.pathname + location.search, { credentials: 'same-origin', headers: { 'X-Base-Probe': '1' } })).ok; } catch { /* the page is not there */ }
   if (alive) location.reload(); else location.replace(target || '/');
@@ -164,14 +180,16 @@ document.addEventListener('click', (e) => {
   open(a, a.href);
 });
 
-// a form marked data-dialog (the choosing of rows: its answer is a question) shows its answer as a dialog
+// a form marked data-dialog (the choosing of rows: its answer is a question) shows its answer as a dialog; so does one button of a form marked data-dialog (its own address), while the form's other buttons post as ever
 document.addEventListener('submit', (e) => {
   const form = e.target;
-  if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-dialog') || e.defaultPrevented) return;
+  const one = e.submitter?.hasAttribute('data-dialog') ? e.submitter : null;
+  if (!(form instanceof HTMLFormElement) || !(one || form.hasAttribute('data-dialog')) || e.defaultPrevented) return;
   e.preventDefault();
   opener = e.submitter || null;
   // the form hears what came of it (a dragged block goes back unless its post was taken)
-  open(opener, form.action, { method: 'POST', body: new URLSearchParams(new FormData(form, e.submitter)) })
+  // files are not sent with a question (a form's data as an address holds their names alone)
+  open(opener, one?.hasAttribute('formaction') ? one.formAction : form.action, { method: 'POST', body: new URLSearchParams(new FormData(form, e.submitter)) })
     .then((got) => form.dispatchEvent(new CustomEvent('base:answered', { detail: got })));
 });
 

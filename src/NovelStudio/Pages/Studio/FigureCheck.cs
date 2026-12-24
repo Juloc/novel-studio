@@ -23,7 +23,8 @@ internal static class FigureCheck
                 if (f.Mentions == 0) h.T("figures.unnamed");
                 else h.Plural("figures.mentions", f.Mentions);
             });
-            IComponent[] end = canWrite ? [new RowEnd(new LinkButton(here + "/figures/" + f.Id, "figures.change", ButtonKind.Tonal) { IconName = Ic.Edit, Dialog = true })] : [];
+            // on a phone the base makes it its round icon key beside the name; the word stays for a screen reader
+            IComponent[] end = canWrite ? [new LinkButton(here + "/figures/" + f.Id, "figures.change", ButtonKind.Tonal) { IconName = Ic.Edit, Dialog = true, PhoneRound = true }] : [];
             return new ListRow(new Lead(Ic.User), name, sub, end) { Id = "figure-" + f.Id.ToString("N") };
         }).ToList();
 

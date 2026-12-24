@@ -65,7 +65,7 @@ public sealed partial class StudioPagesTests
     }
 
     [Fact]
-    public async Task A_long_text_is_not_in_the_page_or_the_live_region_and_comes_whole_in_pages_to_its_owner_only()
+    public async Task A_long_text_shows_its_first_lines_only_and_comes_whole_in_pages_to_its_owner_only()
     {
         await using var kit = await StudioKit.StartAsync(German(), claude: true);
         var who = kit.Owner.Token;
@@ -75,8 +75,12 @@ public sealed partial class StudioPagesTests
         foreach (var url in new[] { "/chapters/" + chapter, "/parts/chapters/" + chapter })
         {
             var html = await HtmlAsync(kit, url, who);
-            Assert.Contains("Satz 6:", html);
-            Assert.DoesNotContain("Satz 7:", html);
+            // shown are the first lines; the base writes the first page of the whole text into a template with the page, never more
+            var shown = Regex.Replace(html, "<template[^>]*>.*?</template>", "", RegexOptions.Singleline);
+            Assert.Contains("Satz 6:", shown);
+            Assert.DoesNotContain("Satz 7:", shown);
+            Assert.Contains("Satz 7:", html);
+            Assert.DoesNotContain("Satz 201:", html);
             Assert.DoesNotContain("Schlusswort", html);
             Assert.Contains("/parts/chapters/" + chapter + "/text?open=1", html);
         }

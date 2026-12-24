@@ -132,7 +132,6 @@ public sealed class ChapterPage(ReadChapter readChapter, ReadPieces readPieces, 
             h.Use("c/DialogHost.js");
             h.Use("c/AutoSave.js");
             // the translated text that may arrive with the region: its whole text is a part with a pager
-            h.Use("c/Deferred.js");
             h.Use("c/Pager.js");
         }
     }

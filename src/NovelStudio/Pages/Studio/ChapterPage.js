@@ -46,7 +46,7 @@ if (player) {
   });
 }
 
-// "Show the whole text" opens it in place: the part waits in the card's template, so it is asked only now. What this adds stays when the live region asks again (it writes only what the server changed).
+// "Show the whole text" opens it in place: the first part of it waits in the card's template. What this adds stays when the live region asks again (it writes only what the server changed).
 document.addEventListener('click', (event) => {
   const link = event.target.closest?.('#translated-text [data-preview] a');
   if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;

@@ -20,6 +20,7 @@
 import { h, icon, word, fragment, styled } from './dom.js';
 import { openMenuAt } from './menu-at.js';
 import { subscribe } from './stream.js';
+import { selectionBar } from './selection-bar.js';
 
 // the states of a state tag (StateTag of Table.cs and Parts.cs): its look and its icon
 const STATES = { ok: ['ok', 'check-circle'], warn: ['gone', 'alert'], blocked: ['danger', 'lock'], hidden: ['no', 'eye-off'], waiting: ['wait', 'clock'] };
@@ -35,7 +36,6 @@ const UNDER_INSIDE = INSIDE + ', form, details, b-speak, audio, video';
 
 class BTable extends HTMLElement {
   #bar = null;
-  #text = null;
   #select = null;
   #word = null;
   #all = null;
@@ -50,6 +50,7 @@ class BTable extends HTMLElement {
   #last = null;
   #bulk = null;
   #filled = new WeakSet();          // the cells that have their copy of the row menu
+  #iconWatch = null;
   #under = new Map();               // a row of details a script made -> the row it belongs to
   #timer = 0;
   #from = null;
@@ -90,6 +91,8 @@ class BTable extends HTMLElement {
 
   disconnectedCallback() {
     this.#room?.disconnect();
+    this.#iconWatch?.disconnect();
+    this.#iconWatch = null;
     this.removeEventListener('click', this.#onClick);
     this.removeEventListener('click', this.#range);
     this.removeEventListener('contextmenu', this.#contextmenu);
@@ -129,12 +132,59 @@ class BTable extends HTMLElement {
       this.#filled.add(slot);
       const copy = tpl.content.cloneNode(true);
       for (const el of copy.querySelectorAll('*')) for (const a of el.attributes) if (a.value.includes('{id}')) a.value = a.value.replaceAll('{id}', row.dataset.id);
+      this.#fit(copy, row);
       // the sheet a phone shows says whose menu it is: the row's title as a quiet first line (the stylesheet shows it only there, round 2b)
       const panel = copy.querySelector('.menu');
       if (name && panel) { const label = document.createElement('div'); label.className = 'menu-label menu-row-name'; label.textContent = name; panel.prepend(label); }
       slot.append(copy);
     }
+    this.#roomForIcons();
   }
+
+  // an entry that does not fit this row goes (data-if, data-unless: the row's words, data-f), the lines left around nothing with it; one that is also an icon (data-inrow) gets its button beside the "..."
+  #fit(copy, row) {
+    const has = new Set((row.dataset.f ?? '').split(' '));
+    for (const el of [...copy.querySelectorAll('[data-if], [data-unless]')]) {
+      if ((el.dataset.if && !has.has(el.dataset.if)) || (el.dataset.unless && has.has(el.dataset.unless))) (el.closest('form') ?? el).remove();
+    }
+    const panel = copy.querySelector('.menu');
+    if (!panel) return;
+    for (const sep of [...panel.querySelectorAll('.menu-sep')]) if (!sep.previousElementSibling || !sep.nextElementSibling || sep.nextElementSibling.classList.contains('menu-sep')) sep.remove();
+    const acts = row.querySelector('td.c-act .t-acts');
+    if (!acts) return;
+    acts.querySelectorAll(':scope > .t-inrow').forEach((old) => old.remove());
+    const here = location.pathname + location.search;
+    const before = acts.querySelector(':scope > .t-more');
+    for (const entry of panel.querySelectorAll('[data-inrow]')) {
+      const whole = (entry.closest('form') ?? entry).cloneNode(true);
+      const button = whole.matches('form') ? whole.querySelector('button') : whole;
+      const label = button.textContent.trim();
+      button.className = 'btn tbl quiet icon-only' + (button.classList.contains('danger') ? ' danger-ink' : '');
+      button.title = label;
+      button.setAttribute('aria-label', label);
+      for (const extra of button.querySelectorAll('.grow')) extra.remove();
+      for (const next of whole.querySelectorAll('input[name="next"]')) { next.value = here; }
+      whole.classList.add('t-inrow');
+      acts.insertBefore(whole, before);
+    }
+  }
+
+  // the icons stand only where the free column keeps its width (data-keep of the menu's template): measured with them shown, and again when the table changes its width
+  #roomForIcons = () => {
+    const tpl = this.querySelector('template.t-menu');
+    const keep = Number(tpl?.dataset.keep);
+    const th = this.querySelector('thead th.c-act');
+    if (!keep || !th) return;
+    if (!this.#iconWatch) { this.#iconWatch = new ResizeObserver(() => requestAnimationFrame(this.#roomForIcons)); this.#iconWatch.observe(this); }
+    const off = () => { this.classList.remove('t-icons'); th.style.width = ''; };
+    off();
+    const n = Math.max(0, ...[...this.querySelectorAll('tbody tr.t-row .t-acts')].map((a) => a.querySelectorAll(':scope > .t-inrow').length));
+    if (!n || this.offsetWidth < 640) return;
+    this.classList.add('t-icons');
+    th.style.width = (n * 30 + 44) + 'px';
+    const free = [...this.querySelectorAll('thead th')].filter((c) => !c.matches('.c-sel, .c-act, .c-active, .c-w-n, .c-w-m, .c-w-w, .c-w-s, .c-state') && c.offsetParent);
+    if (free.some((c) => c.offsetWidth < keep)) off();
+  };
 
   // a live region put new or changed rows into this table (LiveRegion.js): they get what every row got at the start, and the count of the chosen ones is said again
   #updated = () => {
@@ -145,6 +195,14 @@ class BTable extends HTMLElement {
       const gap = under.nextElementSibling?.classList.contains('t-under-gap') ? under.nextElementSibling : null;
       if (row.isConnected && under.isConnected) { if (row.nextElementSibling !== under) row.after(...[under, gap].filter(Boolean)); continue; }
       gap?.remove(); under.remove(); this.#under.delete(under);
+    }
+    // a group the pager brought spans as the ones that stand (a column the person hid or showed)
+    const model = this.querySelector('tbody.t-grp tr.t-group');
+    for (const head of this.querySelectorAll('tbody.t-grp tr.t-group')) {
+      [...head.children].forEach((td, at) => {
+        if (td.matches('.c-gname')) td.colSpan = model.children[at].colSpan;
+        else if (td.dataset.col) td.classList.toggle('t-hid', model.children[at].classList.contains('t-hid'));
+      });
     }
     if (this.#select || this.#bar || this.#boxes().some((b) => b.checked)) this.#changed();
   };
@@ -415,12 +473,8 @@ class BTable extends HTMLElement {
     this.#word = this.#select.querySelector('.t-select-label') ?? this.#select;
     this.#label = this.#word.textContent;
     this.#select.addEventListener('click', () => this.#setSelecting(!this.classList.contains('selecting')));
-    const head = this.querySelector('thead th.c-sel');
-    if (head) {
-      this.#all = h('input', { class: 't-check', type: 'checkbox', 'aria-label': word(this, 'all') });
-      this.#all.addEventListener('change', () => { for (const box of this.#boxes()) box.checked = this.#all.checked; this.#changed(); });
-      (head.querySelector('.t-hl') ?? head).append(this.#all);     // an explorer's header cell is a key (Table.cs): the box stands on it
-    }
+    this.#all = this.querySelector('thead .t-all');
+    this.#all?.addEventListener('change', () => { for (const box of this.#boxes()) box.checked = this.#all.checked; this.#changed(); });
   }
 
   #setSelecting(on) {
@@ -455,7 +509,7 @@ class BTable extends HTMLElement {
       return;
     }
     if (!this.#bar) this.#openBar();
-    this.#text.textContent = word(this, 'selected').replace('{n}', String(n));
+    this.#bar.say(word(this, 'selected').replace('{n}', String(n)));
   }
 
   // the page's action pill takes over the selection (ActionBar.SelectionForm = the form of the check boxes): the table writes no bar of its own then
@@ -465,13 +519,7 @@ class BTable extends HTMLElement {
   }
 
   #openBar() {
-    this.#text = h('span', { class: 'selection-bar-text', 'aria-live': 'polite' });
-    const clear = h('button', { class: 'btn icon-only', type: 'button', 'aria-label': word(this, 'clear'), title: word(this, 'clear') }, icon(this, 'x'));
-    clear.addEventListener('click', () => this.#clear());
-    // the bar holds copies of the bulk buttons: they keep their form, name and value, so pressing one sends the form beside the table
-    const actions = [...this.querySelectorAll('.bulk-actions button')].map((b) => b.cloneNode(true));
-    this.#bar = h('div', { class: 'selection-bar', role: 'region' }, this.#text, ...actions, clear);
-    document.body.append(this.#bar);
+    this.#bar = selectionBar(this, this.querySelectorAll('.bulk-actions button'), () => this.#clear());
     document.addEventListener('keydown', this.#onKey);
   }
 
@@ -484,7 +532,7 @@ class BTable extends HTMLElement {
     const heads = [...this.querySelectorAll('thead th')];
     const own = (th) => !th.matches('.c-sel, .c-act, .c-active');
     const pinned = () => this.classList.contains('t-pinned');
-    const fixed = (th) => th.matches('.c-w-n, .c-w-m, .c-w-s, .c-state');
+    const fixed = (th) => th.matches('.c-w-n, .c-w-m, .c-w-w, .c-w-s, .c-state');
     const width = (th) => th.getBoundingClientRect().width;
     const seen = () => heads.filter((th) => own(th) && th.offsetWidth > 0);
     let saved = {};
@@ -677,7 +725,7 @@ class BTable extends HTMLElement {
   #closeCols() { const m = this.#cols; this.#cols = null; if (m) setTimeout(() => m.remove()); }
 
   #closeBar() {
-    if (this.#bar) { this.#bar.remove(); this.#bar = null; this.#text = null; }
+    if (this.#bar) { this.#bar.remove(); this.#bar = null; }
     if (!this.classList.contains('selecting')) document.removeEventListener('keydown', this.#onKey);
   }
 }

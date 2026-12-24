@@ -98,7 +98,7 @@ internal static class Translation
 
 /// <summary>
 /// The translated text of a chapter that has no audio play yet, so it can be judged before the PC speaks: its first lines, and the whole text in place. The button is a plain link to the text's own page;
-/// with script ChapterPage.js puts the part (in the template, so nothing is asked before) here instead.
+/// with script ChapterPage.js puts the part here instead (the base writes its first page into the template with the page).
 /// </summary>
 internal static class TranslatedText
 {

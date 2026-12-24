@@ -23,7 +23,7 @@ internal static partial class CatalogueExamples
                     tags: [new CountdownTag(now.AddMinutes(12)) { Now = now }]),
                 new ListRow(new Lead(Ic.Check, "c"), new Text("report"), new StartedText(false, null), Badge.Ok("catalog.badge.done")),
                 new ListRow(new Lead(Ic.Lock, ""), new Text("files.example.com"), new T("catalog.kp.cert.left"), Badge.Wait("catalog.kp.state.soon"),
-                    new PostButton("/base/catalog", "catalog.kp.cert.renew") { Kind = ButtonKind.Quiet, IconName = Ic.Refresh }),
+                    new PostButton("/base/catalog", "catalog.kp.cert.renew") { IconName = Ic.Refresh, Mini = true }),
                 new AddRow("/base/catalog", "catalog.list.add")));
         // end
     }
@@ -194,6 +194,14 @@ internal static partial class CatalogueExamples
             new FieldPair(new FormControl("day", "catalog.kp.date", state, ControlKind.Date), new FormControl("time", "catalog.kp.time", state)),
             new FormControl("secret", "catalog.kp.password", state, ControlKind.Password).Reveal().NoEcho(),
             new Button("catalog.kp.wide", ButtonKind.Primary) { Wide = true }).Class("stack");
+        // end
+    }
+
+    [Example("Records and totals", "Large amount", "The amount a form is about: a large field with its figures at the end and the currency beside it, and a phone shows the keys for figures.", typeof(FormControl))]
+    private static IComponent LargeAmountExample()
+    {
+        // show
+        return new FormControl("amount", "catalog.kp.amount", FormState.Empty, start: "24.90").Amount("€");
         // end
     }
 

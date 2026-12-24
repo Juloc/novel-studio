@@ -391,7 +391,7 @@ public sealed class Controller
         if (_now?.Current is { } c)
             chapter = new Speaking(c.Novel, c.Chapter, c.Done, c.Total, c.Left is { } left ? (int)Math.Max(1, (left + 59) / 60) : null)
             {
-                Own = c.Own, Step = c.Step, VoicesDone = c.VoicesDone, VoicesTotal = c.VoicesTotal, Figure = c.Figure, Text = c.Text, Number = c.Number,
+                Own = c.Own, Step = c.Step, Translation = c.Translation, VoicesDone = c.VoicesDone, VoicesTotal = c.VoicesTotal, Figure = c.Figure, Text = c.Text, Number = c.Number,
             };
         var loading = _event?.Loading == true;
         var hint = loading ? _texts.LoadingModel

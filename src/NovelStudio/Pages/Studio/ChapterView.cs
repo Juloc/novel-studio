@@ -66,6 +66,11 @@ internal static class Progress
     private static IComponent? Waiting(ChapterView chapter, DateTimeOffset now)
     {
         if (chapter.State == Words.Checking) return Notice.Info(new T("wait.figures"));
+        if (chapter.State == Words.Translating && chapter.TranslateBy == Words.ByPc)
+        {
+            if (chapter.PcWorking) return Notice.Info(new T("wait.translating"));
+            return chapter.PcSeen ? Notice.Info(new T("wait.translate_queue")) : Notice.Warn(new T("wait.pc"));
+        }
         if (chapter.AiWait is { } until && until > now)
             return Notice.Info(new Written((ref Html h, object? _) => h.T("wait.ai", ("time", h.StampText(until)))));
         if (chapter.State is not (Words.Voices or Words.Speaking or Words.Mixing)) return null;
@@ -74,14 +79,35 @@ internal static class Progress
     }
 }
 
-/// <summary>What the live region of a chapter's page holds: the progress and, from the end of the figures step on, the figures.</summary>
+/// <summary>Who translated the chapter, and for one the PC translates or translated the button that hands it to Claude instead.</summary>
+internal static class Translation
+{
+    public static IComponent? Of(ChapterView chapter, bool canWrite)
+    {
+        var here = "/chapters/" + chapter.Id;
+        var translated = chapter.HasOriginal && chapter.State != Words.Translating;
+        var button = canWrite && chapter.CanUseClaude
+            ? new El(Tag.Div, new PostButton(here, "translate.with_claude") { Kind = ButtonKind.Tonal, Mini = false, IconName = "spark", Fields = [("do", "claude")] }).Class("cluster")
+            : null;
+        if (!translated) return button is null || chapter.State == Words.Failed ? null : new Card(null, button);
+        var parts = new List<IComponent> { new El(Tag.P, new T(chapter.TranslateBy == Words.ByPc ? "translate.by_pc" : "translate.by_claude")) };
+        if (button is not null) parts.AddRange([new Muted("translate.again_warning"), button]);
+        return new Card(null, new El(Tag.Div, [.. parts]).Class("stack"));
+    }
+}
+
+/// <summary>What the live region of a chapter's page holds: the progress, while it runs what was translated and, from the end of the figures step on, the figures.</summary>
 internal static class ChapterLive
 {
     public static IComponent Of(ChapterView chapter, DateTimeOffset now, bool canWrite, FormState form)
     {
-        var progress = Progress.Of(chapter, now);
-        var parts = Show.Running(chapter.State) && chapter.Listed ? [progress, FigureCheck.Of(chapter, canWrite, form)] : new[] { progress };
-        return new El(Tag.Div, parts).Class("stack");
+        var parts = new List<IComponent> { Progress.Of(chapter, now) };
+        if (Show.Running(chapter.State))
+        {
+            if (Translation.Of(chapter, canWrite) is { } translation) parts.Add(translation);
+            if (chapter.Listed) parts.Add(FigureCheck.Of(chapter, canWrite, form));
+        }
+        return new El(Tag.Div, [.. parts]).Class("stack");
     }
 }
 

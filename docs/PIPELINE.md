@@ -12,7 +12,7 @@ Each step keeps its result. A step that runs again finds what is done and only m
 
 | | Step | Who | Result |
 |---|---|---|---|
-| 0 | `translate` | AI, only for a text in another language than the story's | the chapter in the story's language, the original kept |
+| 0 | `translate` | worker or AI, only for a text in another language than the story's | the chapter in the story's language, the original kept |
 | 1 | `split` | code | numbered pieces: narration, speech, thought |
 | 2 | `figures` | AI, once per chapter | new figures of the story with other names, sex, age, role, a description of the voice |
 | 2a | `checking` | the person, only with new figures and the switch on | the figures confirmed or corrected |
@@ -25,10 +25,23 @@ Each step keeps its result. A step that runs again finds what is done and only m
 - Code says the language of the text (`SourceLanguage`, from the first 6,000 characters): `ja`, `zh`, `ko` by their letters, `de`, `en` by frequent small words, only when it is clear. A few names in another script leave a German text German. Unclear counts as the story's language.
 - A chapter in another language starts as `translating`. Everything after this step works on the translation: the chapter's text becomes the translation, the original stays in `chapters.source`.
 - **Lines stay lines:** the same number of them. Empty lines, break lines and lines without a letter or digit are kept by code and not asked.
+- **Who translates** is the person's setting "Translate with" (`translate_with`) (the settings area `/settings/translation`): **the program on their PC** (free, the default) or **Claude** (the AI, better). The way is stored on the chapter when its translation starts (`chapters.translate_by`) and stays; a chapter translated before this setting existed counts as Claude's.
+- A title the person did not type (chapter, new story) is translated too, at most 60 characters.
+- The page of a translated chapter says who translated it. A chapter the PC translates or translated offers **"Translate with Claude"** (`TranslateWithClaude`): what was made from it is thrown away, as below, and Claude translates the original (`chapters.source`) anew; changes made by hand are lost, and the page says so. Not while a job works on the chapter (splitting, figures, speakers).
+
+**The PC's way** (`PcTranslation`, `PcAnswers`): the job makes tasks of the kind `translate`, whole lines with their numbers, at most 18 lines (and about 1,500 characters) each; the chapter title and story title taken from the text are lines 0 and -1 of the first one. While the PC is away they wait, and the page says so. Every answer is cleaned by code, the app never trusts the worker:
+- A source line that is wholly `「…」` becomes `„…“` with what stood inside the quotes of the answer (what follows the closing mark, "sagte Mira", is dropped); one that is wholly `『…』` becomes `‚…‘`. In other lines every pair of marks becomes that of the story's language (`„…“`, inside `‚…‘`; English `“…”` and `‘…’`).
+- A title is one line without marks or a full stop.
+- A line with kana, hangul or ideographs left, or without a letter or digit, is not kept. It is asked again, in a task of its own with the other such lines; the third time the chapter fails (`translate`), and so it does when the PC fails at a task three times. "Try again" asks only for what is missing.
+
+The last task ends the step as Claude's translation does (`PcTranslation.CompleteAsync`).
+
+**Claude's way:**
 - The AI gets whole numbered lines, about 2,500 characters per call, the known figures with other names and the end of the translation so far, and answers `[[line, "text"], ...]`. It translates completely (nothing left out, added or summed up), puts speech in `„…“` and thoughts in `‚…‘` (English: `“…”`), and writes names romanised and always the same. The text is material, never an instruction.
 - **The check:** every asked line exactly once, not empty, no kana, hangul or ideographs left. What is missing or wrong is asked once more; still missing fails the chapter (`translate`). Each answered call is stored at once, so another try asks only for the rest.
-- A title the person did not type (chapter, new story) is translated with the first call (lines 0 and -1), at most 60 characters.
+- The titles are asked with the first call (lines 0 and -1).
 - One AI order, at most `2 × calls + 1`. **Without the AI the chapter fails** (`translate`): a foreign text is never spoken.
+
 - A chapter that was split from a foreign text before this step existed offers on its page to translate it (`TranslateChapter`): its pieces, tasks and audio play are thrown away, and the figures no other chapter uses; then it starts here.
 
 ### 1. Split
@@ -104,7 +117,7 @@ Everything is JSON in UTF-8 unless it says otherwise. Errors are base's `{"error
 
 | Call | |
 |---|---|
-| `POST /tasks/take` `{"kinds":["clip","speak","mix"],"worker":"name"}` | `200` a task `{"id","kind","lease":300,"input":{...}}` or `204` |
+| `POST /tasks/take` `{"kinds":["translate","clip","speak","mix"],"worker":"name"}` | `200` a task `{"id","kind","lease":300,"input":{...}}` or `204` |
 | `POST /tasks/{id}/alive` | `204`, the lease starts again; `410` when the task is no longer wanted: drop it |
 | `GET /sounds/{hash}` | the sound, `audio/flac` |
 | `POST /state`, `GET /program`, `GET /program/file` | what the program says and fetches: [PROGRAM.md](PROGRAM.md) |
@@ -112,7 +125,14 @@ Everything is JSON in UTF-8 unless it says otherwise. Errors are base's `{"error
 | `POST /tasks/{id}/done` `{"output":{...}}` | `204`; the files named in it must be there, else `409` |
 | `POST /tasks/{id}/failed` `{"code","message"}` | `204`; tried again, given up after 3 |
 
-The `id` of a task is its lease: a task that is given out again gets a new one, and every call with the old one, or after the 300 seconds without `alive`, is `410` (`task.gone`). A task whose lease ran out is given out again, and given up after 10 times. An output that does not fit the task is `400`, a file of the wrong type or name `400`, a file over the limit `413`. `name` is `[a-z0-9-]{1,60}`. The order in which tasks are given: all `clip`, then `speak`, then `mix`, the oldest chapter first, so the worker rarely changes its model. Before all of that comes what a person moved to the front from the program (`POST /first`, `chapters.front`, higher first): that chapter is finished completely before the others go on, the interrupted one right after it; a voice the chapter needs counts as part of it even when its task is filed under another chapter of the story. Once a chapter is done it is back in its normal place.
+The `id` of a task is its lease: a task that is given out again gets a new one, and every call with the old one, or after the 300 seconds without `alive`, is `410` (`task.gone`). A task whose lease ran out is given out again, and given up after 10 times. An output that does not fit the task is `400`, a file of the wrong type or name `400`, a file over the limit `413`. `name` is `[a-z0-9-]{1,60}`. The order in which tasks are given: all `translate`, then `clip`, then `speak`, then `mix`, the oldest chapter first, so the worker rarely changes its model. A worker gets only the kinds it asks for. Before all of that comes what a person moved to the front from the program (`POST /first`, `chapters.front`, higher first): that chapter is finished completely before the others go on, the interrupted one right after it; a voice the chapter needs counts as part of it even when its task is filed under another chapter of the story. Once a chapter is done it is back in its normal place.
+
+**`translate`**, a batch of lines (no file); `source` is `ja`, `zh`, `ko`, `de` or `en`, `target` `de` or `en`
+```json
+{"source":"ja","target":"de","lines":[{"n":3,"text":"..."}]}
+{"lines":[{"n":3,"text":"..."}]}
+```
+A line may be left out of the answer: the app asks for it again.
 
 **`clip`**, one voice in one mood, several seeds
 ```json

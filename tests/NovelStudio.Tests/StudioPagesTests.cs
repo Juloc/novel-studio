@@ -76,6 +76,35 @@ public sealed partial class StudioPagesTests
     }
 
     [Fact]
+    public async Task The_page_says_who_translates_and_offers_Claude_and_the_setting_is_saved()
+    {
+        await using var kit = await StudioKit.StartAsync(new StandInAi());
+        var who = kit.Owner.Token;
+        var made = await kit.AsAsync(who, kit.Service<CreateChapter>(), new NewChapter("", "朝は灰色だった。\n「来て」とミラは言った。\n"));
+        var here = "/chapters/" + made.Value;
+        await kit.RunJobsAsync();
+        var waiting = await HtmlAsync(kit, here, who);
+        Assert.Contains("Mit Claude übersetzen", waiting);
+        Assert.Contains("Wartet auf den PC", waiting);
+        await kit.WorkAsync(most: 1);
+        await kit.RunJobsAsync();
+        await kit.WorkAsync();
+        var done = await HtmlAsync(kit, here, who);
+        Assert.Contains("Übersetzt von deinem PC", done);
+        Assert.Contains("Mit Claude übersetzen", done);
+
+        Assert.Contains("Übersetzen mit", await HtmlAsync(kit, "/settings/translation", who));
+        // a settings area, not a place to work in: the list of the settings leads there
+        Assert.Contains("href=\"/settings/translation\"", await HtmlAsync(kit, "/settings", who));
+        var saved = await PostAsync(kit, "/settings/translation", "/settings/translation", who, ("translate_with", "claude"));
+        Assert.True((int)saved.StatusCode is 302 or 303);
+        Assert.Equal("\"claude\"", await kit.SqlAsync<string>("select value::text from user_settings where user_id = $1 and key = 'translate_with'", kit.Owner.Id));
+
+        Assert.True((int)(await PostAsync(kit, here, here, who, ("do", "claude"))).StatusCode is 302 or 303);
+        Assert.Equal(Words.ByClaude, (await kit.ReadAsync(made.Value)).TranslateBy);
+    }
+
+    [Fact]
     public async Task A_text_file_is_put_into_the_field_and_a_file_that_is_no_text_is_refused()
     {
         await using var kit = await StudioKit.StartAsync();

@@ -73,13 +73,18 @@ internal sealed class StudioKit : IAsyncDisposable
     public (Guid Id, string Token) Admin { get; private set; }
     public string Key { get; private set; } = "";
 
+    /// <summary>What the stand-in worker translates a line with: its number and its source text to the answer. Null: the line is left out.</summary>
+    public Func<int, string, string?> Translate { get; set; } = (number, _) => "Zeile " + number + ".";
+
     /// <param name="wait">The owner's switch "wait at new figures" (on for a real person): off here, so that a chapter goes through by itself.</param>
-    public static async Task<StudioKit> StartAsync(IChapterAi? ai = null, SpeakerProgram? program = null, bool wait = false)
+    /// <param name="claude">The owner translates with Claude; else with the PC, as a person who chose nothing does.</param>
+    public static async Task<StudioKit> StartAsync(IChapterAi? ai = null, SpeakerProgram? program = null, bool wait = false, bool claude = false)
     {
         var app = await AppKit.StartAsync(background: false, services: s => { if (ai is not null) s.TryAddSingleton(ai); if (program is not null) s.TryAddSingleton(program); });
         var kit = new StudioKit { App = app, Owner = await app.AddPersonAsync("Test Owner", "member"), Admin = await app.AddPersonAsync("Test Admin", "admin") };
         kit.Key = (await kit.ConnectAsync(47800)).Key;
         if (!wait) await kit.SqlAsync("insert into user_settings (user_id, key, value) values ($1, $2, 'false')", kit.Owner.Id, Words.WaitSetting);
+        if (claude) await kit.SqlAsync("insert into user_settings (user_id, key, value) values ($1, $2, '\"claude\"')", kit.Owner.Id, Words.TranslateSetting);
         return kit;
     }
 
@@ -155,6 +160,10 @@ internal sealed class StudioKit : IAsyncDisposable
             async Task Put(string name) => Assert.Equal(HttpStatusCode.NoContent, (await DoorAsync(HttpMethod.Put, $"/tasks/{id}/files/{name}", Audio(kind == "mix"))).StatusCode);
             switch (kind)
             {
+                case "translate":
+                    output = new { lines = input.GetProperty("lines").EnumerateArray().Select(l => (N: l.GetProperty("n").GetInt32(), Text: l.GetProperty("text").GetString()!))
+                        .Select(l => new { n = l.N, text = Translate(l.N, l.Text) }).Where(l => l.text is not null).ToList() };
+                    break;
                 case "clip":
                     var seeds = input.GetProperty("seeds").EnumerateArray().Select(s => s.GetInt32()).ToList();
                     foreach (var seed in seeds) await Put($"clip-{seed}");

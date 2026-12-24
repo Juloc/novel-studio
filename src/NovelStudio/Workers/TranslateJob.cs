@@ -8,8 +8,9 @@ using Npgsql;
 namespace NovelStudio.Studio;
 
 /// <summary>
-/// Step 0, only for a chapter in another language than its story's: the AI translates it line by line (PIPELINE "0. Translate"). Then the translation is the chapter's text, the original is kept
-/// and the split goes on. Every answered batch is stored at once, so a job that is put off or tried again asks nothing twice. Without the AI the chapter fails: a foreign text is never spoken.
+/// Step 0, only for a chapter in another language than its story's (PIPELINE "0. Translate"), by the way the chapter was started with: the program on the person's PC (<see cref="PcTranslation"/>, this job only
+/// makes its tasks) or the AI, which translates it line by line here. Then the translation is the chapter's text, the original is kept and the split goes on. Every answered batch is stored at once,
+/// so a job that is put off or tried again asks nothing twice. Without the AI the chapter fails: a foreign text is never spoken.
 /// </summary>
 public sealed class TranslateJob(NpgsqlDataSource db, IChapterAi ai, ChapterNews news, Jobs jobs, TimeProvider clock, ILogger<TranslateJob> log) : ChapterJob(db, ai, news, log)
 {
@@ -69,12 +70,12 @@ public sealed class TranslateJob(NpgsqlDataSource db, IChapterAi ai, ChapterNews
         return text.ToString();
     }
 
-    private sealed record Source(string? Original, bool Title, bool Story, string State, string Translated);
+    private sealed record Source(string? Original, bool Title, bool Story, string State, string Translated, bool ByPc);
 
     protected override async Task RunAsync(Chapter chapter, CancellationToken ct)
     {
-        var source = await Db.FirstAsync("select source, title_from_text, story_from_text, state, translated::text from chapters where id = $1",
-            static r => new Source(r.IsDBNull(0) ? null : r.GetString(0), r.GetBoolean(1), r.GetBoolean(2), r.GetString(3), r.GetString(4)), ct, chapter.Id);
+        var source = await Db.FirstAsync("select source, title_from_text, story_from_text, state, translated::text, translate_by from chapters where id = $1",
+            static r => new Source(r.IsDBNull(0) ? null : r.GetString(0), r.GetBoolean(1), r.GetBoolean(2), r.GetString(3), r.GetString(4), !r.IsDBNull(5) && r.GetString(5) == Words.ByPc), ct, chapter.Id);
         if (source is null) return;
         if (source.Original is not null)          // translated already: only the way on is left
         {
@@ -82,6 +83,14 @@ public sealed class TranslateJob(NpgsqlDataSource db, IChapterAi ai, ChapterNews
             return;
         }
         if (source.State != Words.Translating) return;
+        if (source.ByPc)
+        {
+            await InTxAsync(async tx =>
+            {
+                if (await StudioStore.LockAsync(tx, chapter.Story, ct)) await PcTranslation.PlanAsync(tx, jobs, chapter.Id, ct);
+            }, ct);
+            return;
+        }
 
         var lines = Lines(chapter.Body);
         var done = JsonSerializer.Deserialize<Dictionary<int, string>>(source.Translated)!;
@@ -149,14 +158,7 @@ public sealed class TranslateJob(NpgsqlDataSource db, IChapterAi ai, ChapterNews
         }
 
         if (order != Guid.Empty) await Ai.FinishAsync(order, ct);
-        var translation = chapter.Body.Split('\n');
-        foreach (var line in lines) translation[line.Number - 1] = done[line.Number];
-        await InTxAsync(async tx =>
-        {
-            var changed = await tx.ExecAsync("update chapters set source = body, body = $2, translated = '{}', order_id = null, state = 'splitting' where id = $1 and state = 'translating'", ct,
-                chapter.Id, string.Join('\n', translation));
-            if (changed == 1) await jobs.QueueAsync(tx, SplitJob.Name, chapter.Id.ToString("N"), ct: ct);
-        }, ct);
+        await InTxAsync(async tx => await PcTranslation.CompleteAsync(tx, jobs, chapter.Id, chapter.Body, done, ct), ct);
     }
 
     // the chapter stops here: a foreign text is never spoken. What is translated stays for the next try

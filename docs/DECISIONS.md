@@ -43,3 +43,6 @@
 - **`GET /now` names only chapters of the person who connected the program** (2026-12-23). The program belongs to whoever allowed it; other people's chapters still count, so the list and the progress stay true.
 - **The program asks the app for the time left instead of counting it itself** (2026-12-23). The app knows when each sound was made; the program only saw what passed while its window was open.
 - **The window keeps its switches and folder card under the draft's two cards** (2026-12-23). The approved draft did not show them; leaving them out would have taken away pausing for games and moving the voices.
+- **A foreign chapter is translated by the program on the PC, and by Claude with one press** (the owner, 2026-12-23). He wants translation without costs; Claude is there when the better text is worth them.
+- **The app cleans the answers of the PC's translation itself** (2026-12-23). The small model writes straight quotes and adds who spoke; the worker is never trusted with what is stored.
+- **"Übersetzen mit" is a settings area of its own, `/settings/translation`** (2026-12-24). A wide screen goes from `/settings` straight to the first area, so a card on that page could not be reached on a PC.

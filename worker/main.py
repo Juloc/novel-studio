@@ -1,4 +1,4 @@
-"""The worker: asks the app for tasks and answers them with sound. See docs/WORKER.md."""
+"""The worker: asks the app for tasks and answers them with translations and sound. See docs/WORKER.md."""
 import argparse
 import os
 import signal
@@ -14,6 +14,7 @@ from door import Door, Offline, Refused, Rejected
 from errors import BadInput, Dropped, OutOfCardMemory, Stopping
 from events import Events, Silent
 from models import DESIGN, FLOOR, Card, Listener, Voices
+from translator import Translator, TranslatorError
 
 KINDS = ["clip", "speak", "mix"]
 ALIVE_EVERY = 60
@@ -54,8 +55,10 @@ class Lease:
 
 
 class Runner:
-    def __init__(self, door, card, voices, listener, cache, stop, name="worker", poll=5.0, idle=300.0, alive=None, events=None):
+    def __init__(self, door, card, voices, listener, cache, stop, name="worker", poll=5.0, idle=300.0, alive=None, events=None,
+                 translator=None):
         self.door, self.card, self.voices, self.listener = door, card, voices, listener
+        self.translator = translator
         self.cache, self.stop, self.name = cache, stop, name
         self.poll, self.idle, self.alive = poll, idle, alive
         self.lease = None
@@ -97,19 +100,19 @@ class Runner:
 
     def one(self):
         """Asks once and does the task, if there is one. True when there was one."""
-        if not self.card.loaded and not self.card.fits(DESIGN):
+        # translating needs little main memory and another model: the memory for voices does not stop it
+        kinds = ["translate"] if self.translator and self.translator.ready(bool(self.card.loaded)) else []
+        short = not self.card.loaded and not self.card.fits(DESIGN)
+        if short:
             if not self._short:
-                log(f"only {self.card.free():.1f} GB main memory free, taking no task for now")
-            self._short = True
-            # with nothing to do nobody waits for memory
-            if self.door.work_waits():
-                self.events.set("waiting", **self.memory(DESIGN))
-            else:
-                self.events.set("ready")
-            return False
-        self._short = False
+                log(f"only {self.card.free():.1f} GB main memory free, taking no task for voices for now")
+        else:
+            kinds += KINDS
+        self._short = short
+        if not kinds:
+            return self.nothing(short)
         try:
-            task = self.door.take(KINDS, self.name)
+            task = self.door.take(kinds, self.name)
         except (Offline, Rejected, ValueError) as e:
             if not self._offline:
                 log(f"the app cannot be asked: {e}")
@@ -120,10 +123,38 @@ class Runner:
             log("the app answers again")
             self._offline = False
         if task is None:
-            self.events.set("ready")
-            return False
+            return self.nothing(short)
         self.do(task)
         return True
+
+    def nothing(self, short):
+        """No task was taken: the translation's model leaves the card, and the state says why nothing happens."""
+        if self.translator:
+            self.translator.release()
+        # with nothing to do nobody waits for memory
+        if short and self.door.work_waits():
+            self.events.set("waiting", **self.memory(DESIGN))
+        else:
+            self.events.set("ready")
+        return False
+
+    def make_room(self, kind):
+        """Before a translation the voice models leave the card; before anything else the translation's model does."""
+        if kind != "translate":
+            if self.translator:
+                self.translator.release()
+            return
+        self.card.drop()
+        waited = False
+        while self.translator and self.translator.model() and not self.translator.fits():
+            if not waited:
+                log("waiting for room to translate")
+            waited = True
+            self.events.set("waiting", kind)
+            self.stop.wait(10)
+            self.check()
+        if waited:
+            self.events.set("working", kind)
 
     def do(self, task):
         from tasks import Work
@@ -134,7 +165,8 @@ class Runner:
         try:
             with Lease(self.door, task, self.alive) as self.lease:
                 try:
-                    work = Work(self.door, self.voices, self.listener, self.cache, self.check, log)
+                    self.make_room(self.kind)
+                    work = Work(self.door, self.voices, self.listener, self.cache, self.check, log, self.translator)
                     output = work.run(task)
                     self.check()
                     self.door.done(task["id"], output)
@@ -143,6 +175,9 @@ class Runner:
                     raise
                 except BadInput as e:
                     self.fail(task, "bad_input", str(e))
+                except TranslatorError as e:
+                    self.translator.release()
+                    self.fail(task, "translator", str(e))
                 except OutOfCardMemory:
                     self.card.drop()
                     self.fail(task, "out_of_memory", "the graphics card has not enough memory")
@@ -180,6 +215,8 @@ class Runner:
                 self.card.rest()
             self.stop.wait(self.poll)
         self.card.drop()
+        if self.translator:
+            self.translator.release()
 
 
 def arguments(argv=None):
@@ -236,8 +273,9 @@ def main(argv=None):
     card = Card(log, lambda seconds: runner.wait(seconds), args.min_free_gb)
     door = Door(url, key, stop)
     events = Events(door, args.name, os.environ.get("NOVEL_STUDIO_VERSION", ""), out=print) if args.events else Silent()
+    translator = Translator(log)
     runner = Runner(door, card, Voices(card), Listener(card), args.cache, stop, args.name,
-                    args.poll, args.idle_minutes * 60, events=events)
+                    args.poll, args.idle_minutes * 60, events=events, translator=translator)
     card.resumed = runner.resumed
     card.loading = runner.loading
 
@@ -255,6 +293,8 @@ def main(argv=None):
         return 3
     except KeyboardInterrupt:
         return 130
+    finally:
+        translator.release()  # however it ends, a server started here ends with it
     log("stopped")
     return 0
 

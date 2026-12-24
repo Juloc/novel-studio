@@ -99,6 +99,7 @@ internal static class Planner
         var wantedSounds = wanted.Values.Select(w => w.Hash).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var drop = tasks.Where(t => t.Kind switch
         {
+            Words.Translate => false,          // of a chapter that is not split yet (PcTranslation)
             Words.Clip => !t.Hashes.All(validClips.Contains),
             Words.Speak => t.Chapter == chapter.Id && !t.Hashes.All(wantedSounds.Contains),
             _ => t.Chapter == chapter.Id && t.Hashes[0] != mixHash,

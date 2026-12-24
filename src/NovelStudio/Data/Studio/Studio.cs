@@ -10,13 +10,17 @@ public static class Words
 
     public static readonly string[] Languages = ["de", "en"];
 
-    public const string Clip = "clip", Speak = "speak", Mix = "mix";
-    public static readonly string[] TaskKinds = [Clip, Speak, Mix];
+    public const string Translate = "translate", Clip = "clip", Speak = "speak", Mix = "mix";
+    public static readonly string[] TaskKinds = [Translate, Clip, Speak, Mix];
 
     public const string Translating = "translating", Splitting = "splitting", Figures = "figures", Checking = "checking", Labelling = "labelling", Voices = "voices", Speaking = "speaking", Mixing = "mixing", Done = "done", Failed = "failed";
 
     /// <summary>The person's setting "wait at new figures"; nothing stored means yes.</summary>
     public const string WaitSetting = "figures_wait";
+
+    /// <summary>The person's setting "translate with"; nothing stored means the PC. The same two words stand in <c>chapters.translate_by</c>.</summary>
+    public const string TranslateSetting = "translate_with";
+    public const string ByPc = "pc", ByClaude = "claude";
 
     public const string AiPending = "pending", AiDone = "done", AiOff = "off", AiStopped = "stopped";
 

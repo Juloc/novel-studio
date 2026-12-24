@@ -156,7 +156,7 @@ internal static class SpeakerList
         parts.Add(new El(Tag.P, new El(Tag.Strong, name)));
         // a first chapter often carries the name of its story: said once is enough
         if (chapter.Story is { } story && story != chapter.Title) parts.Add(new Muted(new Text(story)));
-        parts.Add(new Meter(chapter.Done, chapter.Total) { LabelKey = "worker.progress_chapter", TextKey = "worker.sentence" });
+        parts.Add(new Meter(chapter.Done, chapter.Total) { LabelKey = "worker.progress_chapter", TextKey = chapter.Translating ? "worker.line" : "worker.sentence" });
     }
 
     private static Badge StateOf(SpeakingProgram p)

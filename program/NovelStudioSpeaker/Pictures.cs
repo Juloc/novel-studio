@@ -53,6 +53,8 @@ internal static class Pictures
             ("11-spricht-ohne-now", Working(ViewKind.Speaking, idle)),
             ("11a-stimmen", Working(ViewKind.Speaking, work with { Chapter = speaking with { Step = "voices", Done = 0, VoicesDone = 1, Minutes = null, Text = null, Figure = null, Number = null } })),
             ("11b-zusammensetzen", Working(ViewKind.Speaking, work with { Chapter = speaking with { Step = "mixing", Done = 212, Minutes = null, Text = null } })),
+            ("11f-uebersetzt", Working(ViewKind.Speaking, work with { Chapter = new Speaking("Der kleine Leuchtturm", "12", 54, 180, null) { Step = "translating", Translation = true } })),
+            ("11g-nach-dem-uebersetzen", Working(ViewKind.Speaking, work with { Chapter = speaking with { Translation = true } })),
             ("11c-laedt-modell", Working(ViewKind.Speaking, work with { Chapter = speaking with { Step = "voices", Done = 0, VoicesDone = 0, Minutes = null, Text = null }, Loading = true, Hint = t.LoadingModel })),
             ("11d-fremdes-kapitel", Working(ViewKind.Speaking, work with { Chapter = new Speaking("", "", 12, 90, 6) { Own = false, VoicesDone = 3, VoicesTotal = 3 } })),
             ("11e-speicher-mit-zahlen", Working(ViewKind.Waiting, idle with { Hint = t.MemoryShort(1.2, 5.3) })),

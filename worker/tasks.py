@@ -1,4 +1,4 @@
-"""What the three kinds of task do. The door, the voices and the listener are handed in."""
+"""What the kinds of task do. The door, the voices, the listener and the translator are handed in."""
 import os
 import re
 from pathlib import Path
@@ -49,20 +49,31 @@ def _safe(value, name):
 
 
 class Work:
-    def __init__(self, door, voices, listener, cache, check, log):
+    def __init__(self, door, voices, listener, cache, check, log, translator=None):
         self.door, self.voices, self.listener = door, voices, listener
+        self.translator = translator
         self.cache = Path(cache)
         self.check = check  # raises when the task is dropped or the worker stops
         self.log = log
 
     def run(self, task):
-        kind = {"clip": self.clip, "speak": self.speak, "mix": self.mix}.get(task.get("kind"))
+        kind = {"translate": self.translate, "clip": self.clip, "speak": self.speak, "mix": self.mix}.get(task.get("kind"))
         if kind is None:
             raise BadInput("unknown kind of task")
         try:
             return kind(task["id"], task["input"])
         except (KeyError, TypeError, AttributeError) as e:
             raise BadInput(f"the input does not fit the contract ({type(e).__name__})") from e
+
+    def translate(self, task_id, inp):
+        source, target = _language({"language": inp["source"]}), _language({"language": inp["target"]})
+        lines = [(int(raw["n"]), _text(raw["text"], "text")) for raw in inp["lines"]]
+        if not lines:
+            raise BadInput("nothing to translate")
+        if self.translator is None:
+            raise BadInput("this worker does not translate")
+        made = self.translator.translate(source, target, lines, self.check)
+        return {"lines": [{"n": n, "text": text} for n, text in made]}
 
     def sound(self, sound_hash):
         """The file of a sound, fetched once."""

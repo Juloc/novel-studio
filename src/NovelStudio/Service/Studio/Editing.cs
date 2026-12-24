@@ -136,25 +136,74 @@ public sealed class TranslateChapter(Jobs jobs, IChapterAi ai) : Service<Guid, N
         if (!chapter.Original || !SourceLanguage.Differs(chapter.Sample, chapter.Language)) return default(None);
         if (!chapter.Labelled && chapter.State != Words.Failed) return Owned.Busy;          // a job is working on it
         await StudioStore.LockAsync(c.Tx, chapter.Story, c.Ct);
-        if (chapter.Order is { } order) await ai.FinishAsync(order, c.Ct);
-        await c.Tx.ExecAsync("delete from worker_tasks where chapter_id = $1", c.Ct, c.In);
-        await c.Tx.ExecAsync("delete from plays where chapter_id = $1", c.Ct, c.In);
-        await c.Tx.ExecAsync("delete from pieces where chapter_id = $1", c.Ct, c.In);
-        await c.Tx.ExecAsync("delete from chapter_figures where chapter_id = $1", c.Ct, c.In);
-        await c.Tx.ExecAsync("""
-            delete from figures f where f.story_id = $1 and f.number > 0 and not exists (select 1 from pieces p where p.figure_id = f.id)
-              and not exists (select 1 from chapters o where o.story_id = $1 and o.id <> $2 and o.figures_done and not o.labelled)
-            """, c.Ct, chapter.Story, c.In);
+        await ThrowAwayAsync(c.Tx, ai, c.In, chapter.Story, chapter.Order, c.Ct);
         // a title that is the heading of the text came from it; another one was typed by the person and stays
         var heading = CreateChapter.HeadingOf(chapter.Sample);
-        await c.Tx.ExecAsync("""
-            update chapters set state = 'translating', ai = 'pending', ai_note = null, order_id = null, figures_done = false, labelled = false, error = null, told = null, translated = '{}', may_wait = true, figures_listed = false,
-              title_from_text = $2, story_from_text = $3 where id = $1
-            """, c.Ct, c.In, chapter.Title == heading, chapter.StoryTitle == heading);
-        await CountLinesAsync(c.Tx, c.In, c.Ct);
+        await c.Tx.ExecAsync($"update chapters set title_from_text = $2, story_from_text = $3, translate_by = {TranslateWay.OfPerson("$4")} where id = $1", c.Ct,
+            c.In, chapter.Title == heading, chapter.StoryTitle == heading, c.UserId);
+        await StartAsync(c.Tx, jobs, c.In, chapter.Story, c.Ct);
+        return default(None);
+    }
+
+    // what was made from the chapter's text goes: pieces, tasks, the audio play, and figures no other chapter uses
+    internal static async Task ThrowAwayAsync(SqlTx tx, IChapterAi ai, Guid chapter, Guid story, Guid? order, CancellationToken ct)
+    {
+        if (order is { } running) await ai.FinishAsync(running, ct);
+        await tx.ExecAsync("delete from worker_tasks where chapter_id = $1", ct, chapter);
+        await tx.ExecAsync("delete from plays where chapter_id = $1", ct, chapter);
+        await tx.ExecAsync("delete from pieces where chapter_id = $1", ct, chapter);
+        await tx.ExecAsync("delete from chapter_figures where chapter_id = $1", ct, chapter);
+        await tx.ExecAsync("""
+            delete from figures f where f.story_id = $1 and f.number > 0 and not exists (select 1 from pieces p where p.figure_id = f.id)
+              and not exists (select 1 from chapters o where o.story_id = $1 and o.id <> $2 and o.figures_done and not o.labelled)
+            """, ct, story, chapter);
+    }
+
+    // the chapter's text, the original again, starts with the translation
+    internal static async Task StartAsync(SqlTx tx, Jobs jobs, Guid chapter, Guid story, CancellationToken ct)
+    {
+        await tx.ExecAsync("""
+            update chapters set state = 'translating', ai = 'pending', ai_note = null, order_id = null, figures_done = false, labelled = false, error = null, told = null, translated = '{}', may_wait = true, figures_listed = false
+              where id = $1
+            """, ct, chapter);
+        await CountLinesAsync(tx, chapter, ct);
         // the other chapters of the story may have shared a task for a voice with this one
-        await Owned.ReplanAsync(c.Tx, chapter.Story, c.Ct);
-        await jobs.QueueAsync(c.Tx, TranslateJob.Name, c.In.ToString("N"), ct: c.Ct);
+        await Owned.ReplanAsync(tx, story, ct);
+        await jobs.QueueAsync(tx, TranslateJob.Name, chapter.ToString("N"), ct: ct);
+    }
+}
+
+/// <summary>Who translates, as SQL: the person's setting, the PC when nothing is stored.</summary>
+internal static class TranslateWay
+{
+    /// <param name="user">The parameter that holds the person.</param>
+    public static string OfPerson(string user) =>
+        $"""coalesce((select case when u.value = '"{Words.ByClaude}"'::jsonb then '{Words.ByClaude}' else '{Words.ByPc}' end from user_settings u where u.user_id = {user} and u.key = '{Words.TranslateSetting}'), '{Words.ByPc}')""";
+}
+
+/// <summary>
+/// "Translate with Claude" for a chapter the PC translates or translated: what was made from the translation is thrown away and the AI translates the original anew. 404 for another person's chapter.
+/// </summary>
+[NoTool("the studio is worked by its pages")]
+public sealed class TranslateWithClaude(Jobs jobs, IChapterAi ai) : Service<Guid, None>
+{
+    public override ServiceInfo Info => new(Op.Write, Words.WritePermission);
+
+    protected override async ValueTask<Result<None>> Run(Call<Guid> c)
+    {
+        var found = await c.Tx.QueryAsync("""
+            select c.state, c.story_id, c.order_id, c.source is not null, c.translate_by, c.error
+            from chapters c join stories s on s.id = c.story_id where c.id = $1 and s.user_id = $2 for update of c
+            """, static r => (State: r.GetString(0), Story: r.GetGuid(1), Order: r.IsDBNull(2) ? (Guid?)null : r.GetGuid(2), Translated: r.GetBoolean(3), By: r.IsDBNull(4) ? null : r.GetString(4),
+                Error: r.IsDBNull(5) ? null : r.GetString(5)), c.Ct, c.In, c.UserId);
+        if (found.Count == 0) return Error.NotFound();
+        var chapter = found[0];
+        if (chapter.By != Words.ByPc || !(chapter.Translated || chapter.State == Words.Translating || (chapter.State == Words.Failed && chapter.Error == TranslateJob.Failure))) return default(None);
+        if (chapter.State is Words.Splitting or Words.Figures or Words.Labelling) return Owned.Busy;          // a job is working on it
+        await StudioStore.LockAsync(c.Tx, chapter.Story, c.Ct);
+        await TranslateChapter.ThrowAwayAsync(c.Tx, ai, c.In, chapter.Story, chapter.Order, c.Ct);
+        await c.Tx.ExecAsync("update chapters set body = coalesce(source, body), source = null, translate_by = $2 where id = $1", c.Ct, c.In, Words.ByClaude);
+        await TranslateChapter.StartAsync(c.Tx, jobs, c.In, chapter.Story, c.Ct);
         return default(None);
     }
 }

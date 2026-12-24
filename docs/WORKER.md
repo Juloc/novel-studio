@@ -1,11 +1,12 @@
 # The worker
 
-The part of Novel Studio that makes the sound. It runs on a PC with an NVIDIA graphics card, asks the app for work and
+The part of Novel Studio that makes the sound and translates. It runs on a PC with an NVIDIA graphics card, asks the app for work and
 sends the results back. The app never calls it, so the PC needs no open port; while it is off, the tasks wait.
 The contract with the app is in [PIPELINE.md](PIPELINE.md), "The worker".
 
 | Task | What happens | Model |
 |---|---|---|
+| `translate` | a batch of lines in the story's language ([PIPELINE.md](PIPELINE.md) "0. Translate") | TranslateGemma in Ollama |
 | `clip` | a voice from a description, one clip per seed, measured and checked | Qwen3-TTS VoiceDesign, Whisper |
 | `speak` | sentences in the voice of a clip, checked word by word, up to 2 more tries | Qwen3-TTS Base, Whisper |
 | `mix` | every sound equally loud, the pauses between, one M4B (AAC-LC, genre `Hörspiel`) | none |
@@ -112,6 +113,17 @@ generating takes about 1.1 GB.
 A whole chapter (2026-12-22, the same PC, 3,000 characters, 4 figures and the narrator, 195 s of audio): 29 minutes
 from the button to the play, 3 of them waiting for main memory; 29 voice clips 13.6 minutes, 69 sentences (14 further
 tries) 12 minutes, mix 8 s. The worker held up to 11.3 GB of graphics memory (15.4 GB of the card with what else ran).
+
+## Translating
+
+Only when Ollama and a model are on the PC; the worker never downloads anything. It speaks to Ollama over `127.0.0.1` only (standard library, `translator.py`).
+
+- A running Ollama on port 11434 is used as it is. Else the installed one (`%LOCALAPPDATA%\Programs\Ollama\ollama.exe serve`) is started on a free port of its own, without a window, with the person's `OLLAMA_MODELS` and `OLLAMA_NOPRUNE=1`. Only what the worker started is ended: after the last translation, and when the worker stops (in the program its job object ends it even when the worker is killed).
+- The model is `translategemma:12b`, else `translategemma:4b` (also on a card with less than 11 GB, when both are there). The 27b does not fit.
+- The kind `translate` is asked for only when all that is there; it is looked for once a minute, not at every ask.
+- Room: 2 GB of free main memory (the gate for the voices does not stop a translation) and the card memory of the model. Before a translation the voice models leave the card; after the last one the translation model does (`keep_alive` 0, else after 20 s).
+- One user message per batch, temperature 0, `num_ctx` 8192, the lines as `[n] text`. A line the answer lacks, or leaves in the other script, is asked once more alone.
+- "alive", stop, pause and "games go first" work during a question: the connection is cut and Ollama stops.
 
 ## Choices the contract leaves open
 

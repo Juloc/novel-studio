@@ -7,20 +7,26 @@ public static class Speaking
     public static readonly TimeSpan Pause = TimeSpan.FromMinutes(10);
 
     /// <summary>
-    /// The chapter of the task a program holds now, for a <c>lateral</c> join: <c>id</c>, <c>story_id</c>, <c>user_id</c>, <c>novel</c>, <c>title</c>, <c>kind</c> and <c>input</c> of the task. <paramref name="app"/> and <paramref name="now"/> are expressions of the statement around it.
+    /// The chapter of the task a program holds now, for a <c>lateral</c> join: <c>id</c>, <c>story_id</c>, <c>user_id</c>, <c>novel</c>, <c>title</c>, <c>kind</c> and <c>input</c> of the task, and <c>by_pc</c>: a chapter the PC translates or translated. <paramref name="app"/> and <paramref name="now"/> are expressions of the statement around it.
     /// </summary>
     public static string Current(string app, string now) => $"""
-        (select c.id, c.story_id, s.user_id, s.title as novel, c.title, t.kind, t.input from worker_tasks t join chapters c on c.id = t.chapter_id join stories s on s.id = c.story_id
+        (select c.id, c.story_id, s.user_id, s.title as novel, c.title, t.kind, t.input, coalesce(c.translate_by = '{Words.ByPc}' and c.source_lines > 0, false) as by_pc from worker_tasks t join chapters c on c.id = t.chapter_id join stories s on s.id = c.story_id
          where t.app_id = {app} and t.state = 'leased' and t.lease_until > {now} order by t.lease_until desc limit 1)
         """;
 
-    /// <summary>For a <c>lateral</c> join after it: how many pieces (sentences) of that chapter there are and how many have their sound.</summary>
+    /// <summary>
+    /// For a <c>lateral</c> join after it: how many pieces (sentences) of that chapter there are and how many have their sound. While it is translated there are no pieces yet: then they are its lines and how many
+    /// of them are translated, and <c>translating</c> says so.
+    /// </summary>
     public static string Count(string chapter) => $"""
-        (select count(q.id)::int as total, count(x.hash)::int as done from pieces q left join sounds x on x.story_id = {chapter}.story_id and x.hash = q.sound where q.chapter_id = {chapter}.id)
+        (select h.state = '{Words.Translating}' as translating,
+           case when h.state = '{Words.Translating}' then h.source_lines else count(q.id)::int end as total,
+           case when h.state = '{Words.Translating}' then (select count(*)::int from jsonb_object_keys(h.translated)) else count(x.hash)::int end as done
+         from chapters h left join pieces q on q.chapter_id = h.id left join sounds x on x.story_id = h.story_id and x.hash = q.sound where h.id = {chapter}.id group by h.id)
         """;
 
-    /// <summary>All clips, then speaking, then mixing.</summary>
-    public static string Kind(string task) => $"case {task}.kind when 'clip' then 0 when 'speak' then 1 else 2 end";
+    /// <summary>All translating, then clips, then speaking, then mixing.</summary>
+    public static string Kind(string task) => $"case {task}.kind when 'translate' then 0 when 'clip' then 1 when 'speak' then 2 else 3 end";
 
     /// <summary>
     /// How far in front a task stands (0: in its normal place). A voice belongs to the story: its clip counts as part of every chapter that needs the figure, so a chapter in front does not wait for a voice that is filed under another one.

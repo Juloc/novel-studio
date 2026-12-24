@@ -76,6 +76,12 @@ internal sealed class StudioKit : IAsyncDisposable
     /// <summary>What the stand-in worker translates a line with: its number and its source text to the answer. Null: the line is left out.</summary>
     public Func<int, string, string?> Translate { get; set; } = (number, _) => "Zeile " + number + ".";
 
+    /// <summary>The pitch the stand-in worker hears in a clip: from the input of the task, the place of the clip in it and its seed.</summary>
+    public Func<JsonElement, int, int, double> ClipPitch { get; set; } = (_, i, _) => 100.0 + 40 * i;
+
+    /// <summary>The inputs of the clip and speak tasks the stand-in worker did, in order.</summary>
+    public List<JsonElement> Inputs { get; } = [];
+
     /// <param name="wait">The owner's switch "wait at new figures" (on for a real person): off here, so that a chapter goes through by itself.</param>
     /// <param name="claude">The owner translates with Claude; else with the PC, as a person who chose nothing does.</param>
     public static async Task<StudioKit> StartAsync(IChapterAi? ai = null, SpeakerProgram? program = null, bool wait = false, bool claude = false)
@@ -155,6 +161,7 @@ internal sealed class StudioKit : IAsyncDisposable
             var task = await response.Content.ReadFromJsonAsync<JsonElement>();
             var (id, kind, input) = (task.GetProperty("id").GetGuid(), task.GetProperty("kind").GetString()!, task.GetProperty("input"));
             done.Add(kind);
+            if (kind is "clip" or "speak") Inputs.Add(input.Clone());
             Assert.Equal(HttpStatusCode.NoContent, (await DoorAsync(HttpMethod.Post, $"/tasks/{id}/alive")).StatusCode);
             object output;
             async Task Put(string name) => Assert.Equal(HttpStatusCode.NoContent, (await DoorAsync(HttpMethod.Put, $"/tasks/{id}/files/{name}", Audio(kind == "mix"))).StatusCode);
@@ -167,7 +174,7 @@ internal sealed class StudioKit : IAsyncDisposable
                 case "clip":
                     var seeds = input.GetProperty("seeds").EnumerateArray().Select(s => s.GetInt32()).ToList();
                     foreach (var seed in seeds) await Put($"clip-{seed}");
-                    output = new { clips = seeds.Select((s, i) => new { seed = s, file = $"clip-{s}", seconds = 6.0, pitch = 100.0 + 40 * i, cut = false, words = 1.0 }) };
+                    output = new { clips = seeds.Select((s, i) => new { seed = s, file = $"clip-{s}", seconds = 6.0, pitch = ClipPitch(input, i, s), cut = false, words = 1.0 }) };
                     break;
                 case "speak":
                     var lines = input.GetProperty("lines").EnumerateArray().ToList();

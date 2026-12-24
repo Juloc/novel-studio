@@ -12,12 +12,14 @@ GROUP = 5  # sentences in one call; more did not fit the card
 MORE_TRIES = 2
 TOKENS_PER_SECOND = 12.5  # of the Qwen3-TTS codec
 LANGUAGES = ("de", "en", "ja", "zh", "ko", "fr", "it", "es", "pt", "ru")
+# without the words on pitch a feeling made another person of the voice
+OWN_PITCH = ", at the speaker's own natural pitch."
 MOODS = {
     "calm": "Calm and even.",
     "glad": "Quietly glad and warm, understated, at a natural medium pitch.",
-    "sad": "Sad and subdued, slow and soft.",
-    "angry": "Angry and forceful, tense, raised voice.",
-    "afraid": "Afraid, tense and unsteady, breathing quickly.",
+    "sad": "Sad and subdued, slow and soft" + OWN_PITCH,
+    "angry": "Angry and forceful, tense" + OWN_PITCH,
+    "afraid": "Afraid, tense and unsteady, breathing quickly" + OWN_PITCH,
     "whisper": "Whispering very quietly, breathy, secretive.",
 }
 SAFE = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")

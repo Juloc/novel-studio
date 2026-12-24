@@ -36,3 +36,15 @@ if (player) {
     }
   });
 }
+
+// "Show the whole text" opens it in place: the part waits in the card's template, so it is asked only now. What this adds stays when the live region asks again (it writes only what the server changed).
+document.addEventListener('click', (event) => {
+  const link = event.target.closest?.('#translated-text [data-preview] a');
+  if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const card = link.closest('#translated-text');
+  const part = card.querySelector('template');
+  if (!part) return;
+  event.preventDefault();
+  card.querySelector('[data-preview]').hidden = true;
+  card.append(document.importNode(part.content, true));
+});

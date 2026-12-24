@@ -46,3 +46,4 @@
 - **A foreign chapter is translated by the program on the PC, and by Claude with one press** (the owner, 2026-12-23). He wants translation without costs; Claude is there when the better text is worth them.
 - **The app cleans the answers of the PC's translation itself** (2026-12-23). The small model writes straight quotes and adds who spoke; the worker is never trusted with what is stored.
 - **"Übersetzen mit" is a settings area of its own, `/settings/translation`** (2026-12-24). A wide screen goes from `/settings` straight to the first area, so a card on that page could not be reached on a PC.
+- **The translated text stands on the chapter's page as soon as the translation is done** (the owner, 2026-12-24). He judges the translation before the PC speaks for hours; once the audio play is there, its transcript is the text.

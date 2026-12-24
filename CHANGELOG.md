@@ -2,7 +2,7 @@
 
 Versions follow SemVer. The version stands in `Directory.Build.props`.
 
-## 0.1.0-dev.10
+## 0.1.0-dev.10 (2026-12-24)
 
 - A figure that is angry, afraid, glad, sad or whispers now sounds like the same person as when it is calm. Voices for a mood are tried several times and compared with the calm one; if none is close enough, the calm voice speaks the sentence.
 - Making the voices of a chapter can take a little longer because of this.

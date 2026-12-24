@@ -2,7 +2,7 @@
 
 Versions follow SemVer. The version stands in `Directory.Build.props`.
 
-## 0.1.0-dev.11
+## 0.1.0-dev.11 (2026-12-24)
 
 - On a phone, "Ändern" beside a figure is a round key with a pen, next to the name.
 - The app stands on a newer version of its base. The long text of a chapter now goes on by itself when you scroll to its end, and a few parts look a little different.

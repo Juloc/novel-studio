@@ -83,6 +83,8 @@ Both work also after the speakers and the sounds: then the planner makes again o
 
 Moods: `calm`, `glad`, `sad`, `angry`, `afraid`, `whisper`. Narration is `calm`.
 
+The app registers its three kinds of question (translate, figures, label) with base as AI tasks (`ChapterAi.Purposes`), so the owner can choose a model for each in the AI app.
+
 The calls run in an AI order of base (`AiOrders`; after a wait at new figures a new one, at most `2 + 3 × ceil(speech / 60)`), at most `2 + 3 × ceil(speech / 60)` (speech: the speech and thought pieces); a chapter over 150,000 characters asks for its figures in parts, one more call each. A person has one order at a time, so the next chapter waits for it. Without AI (off, not allowed, used up for good) the chapter keeps what the rules know, the rest is spoken by the narrator and marked `unsure`, and the page says why. A person can start the AI later.
 
 ### 4. Voices
